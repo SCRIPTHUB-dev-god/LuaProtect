@@ -83,10 +83,16 @@ function rot47(text) {
 }
 const LETTERS = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz";
 const KEYWORDS = ["and", "break", "do", "else", "elseif", "end", "false", "for", "function", "goto", "if", "in", "local", "nil", "not", "or", "repeat", "return", "then", "true", "until", "while", "print"];
-const PRESERVE_LIST = ["game", "workspace", "script", "print", "pairs", "ipairs", "tostring", "tonumber", "string", "table", "math", "os", "task", "coroutine", "pcall", "select", "unpack", "getgenv", "getrenv", "hookfunction", "getgc", "writefile", "readfile", "request", "setclipboard", "gethui", "checkcaller", "clonefunction", "loadstring", "getconnections", "Instance", "Vector3", "CFrame", "Enum", "Color3", "UDim2", "BrickColor", "typeof", "warn", "error", "assert", "require", "getfenv", "setfenv", "next", "rawget", "rawset", "rawequal", "setmetatable", "getmetatable", "xpcall"];
+const PRESERVE_LIST = ["game", "workspace", "script", "print", "pairs", "ipairs", "tostring", "tonumber", "string", "table", "math", "os", "task", "coroutine", "pcall", "select", "unpack", "getgenv", "getrenv", "hookfunction", "getgc", "writefile", "readfile", "request", "setclipboard", "gethui", "checkcaller", "clonefunction", "loadstring", "getconnections", "Instance", "Vector3", "CFrame", "Enum", "Color3", "UDim2", "BrickColor", "typeof", "warn", "error", "assert", "require", "getfenv", "setfenv", "next", "rawget", "rawset", "rawequal", "setmetatable", "getmetatable", "xpcall", "_G", "_ENV", "_VERSION"];
 const PRESERVE_MAP = {};
 for (let pi = 0; pi < PRESERVE_LIST.length; pi++) {
   PRESERVE_MAP[PRESERVE_LIST[pi]] = true;
+}
+function isPreserved(name) {
+  if (!name) return true;
+  if (name in PRESERVE_MAP) return true;
+  if (name.startsWith("__")) return true;
+  return false;
 }
 function randomTwo(used) {
   while (true) {
@@ -113,13 +119,12 @@ function parseParams(code, i, map, used, out) {
         i = i + 1;
       }
       const name = code.slice(start, i);
-      if (name in PRESERVE_MAP) {
+      if (isPreserved(name)) {
         out.push(name);
       } else {
-        if (!(name in map)) {
-          map[name] = randomTwo(used);
-        }
-        out.push(map[name]);
+        const fresh = randomTwo(used);
+        map[name] = fresh;
+        out.push(fresh);
       }
     } else {
       out.push(code[i]);
@@ -149,14 +154,16 @@ function renameVars(code, used) {
     }
     return code.slice(start, i);
   }
-  function mapName(name) {
-    if (name in PRESERVE_MAP) {
-      return name;
-    }
-    if (!(name in map)) {
-      map[name] = randomTwo(used);
-    }
-    return map[name];
+  function mapFresh(name) {
+    if (isPreserved(name)) return name;
+    const fresh = randomTwo(used);
+    map[name] = fresh;
+    return fresh;
+  }
+  function mapRef(name) {
+    if (isPreserved(name)) return name;
+    if (name in map) return map[name];
+    return name;
   }
   while (i < code.length) {
     const ch = code[i];
@@ -210,7 +217,7 @@ function renameVars(code, used) {
           copySpaces();
           const fname = readName();
           if (fname) {
-            out.push(mapName(fname));
+            out.push(mapFresh(fname));
           }
           copySpaces();
           if (i < code.length && code[i] === "(") {
@@ -226,7 +233,7 @@ function renameVars(code, used) {
             if (!name) {
               break;
             }
-            out.push(mapName(name));
+            out.push(mapFresh(name));
             copySpaces();
             if (i < code.length && code[i] === ",") {
               out.push(",");
@@ -245,11 +252,7 @@ function renameVars(code, used) {
         } else {
           const fname = readName();
           if (fname) {
-            if (fname in map) {
-              out.push(map[fname]);
-            } else {
-              out.push(fname);
-            }
+            out.push(mapRef(fname));
           }
           while (i < code.length && (code[i] === "." || code[i] === ":")) {
             out.push(code[i]);
@@ -275,7 +278,7 @@ function renameVars(code, used) {
           if (!name) {
             break;
           }
-          out.push(mapName(name));
+          out.push(mapFresh(name));
           copySpaces();
           if (i < code.length && code[i] === ",") {
             out.push(",");
@@ -291,12 +294,8 @@ function renameVars(code, used) {
         }
       } else if (KEYWORDS.indexOf(word) >= 0) {
         out.push(word);
-      } else if (word in map) {
-        out.push(map[word]);
-      } else if (word in PRESERVE_MAP) {
-        out.push(word);
       } else {
-        out.push(word);
+        out.push(mapRef(word));
       }
     } else {
       out.push(ch);
@@ -625,23 +624,28 @@ function applyCFF(body, names, used) {
   for (let bi = 0; bi < blocks.length; bi++) {
     let block = blocks[bi].trim();
     const localFuncMatch = block.match(/^local\s+function\s+(\w+)\s*\(/);
-    const localMatch = block.match(/^local\s+(\w+)\s*=\s*([\s\S]*)$/);
-    const localOnlyMatch = block.match(/^local\s+(\w+)\s*$/);
+    const localMultiMatch = block.match(/^local\s+([A-Za-z_][A-Za-z0-9_,\s]*)\s*=\s*([\s\S]*)$/);
+    const localOnlyMatch = block.match(/^local\s+([A-Za-z_][A-Za-z0-9_,\s]*)$/);
     if (localFuncMatch) {
       const name = localFuncMatch[1];
       hoisted.push(name);
       block = block.replace(/^local\s+function\s+\w+/, name + " = function");
       rewritten.push(block);
-    } else if (localMatch) {
-      const name = localMatch[1];
-      const rest = localMatch[2];
-      hoisted.push(name);
-      block = name + " = " + rest;
+    } else if (localMultiMatch && !localFuncMatch) {
+      const namesPart = localMultiMatch[1];
+      const rest = localMultiMatch[2];
+      const namesList = namesPart.split(",").map(function (s) { return s.trim(); }).filter(Boolean);
+      for (let ni = 0; ni < namesList.length; ni++) {
+        hoisted.push(namesList[ni]);
+      }
+      block = namesList.join(", ") + " = " + rest;
       rewritten.push(block);
     } else if (localOnlyMatch) {
-      const name = localOnlyMatch[1];
-      hoisted.push(name);
-      block = name + " = nil";
+      const namesList = localOnlyMatch[1].split(",").map(function (s) { return s.trim(); }).filter(Boolean);
+      for (let ni = 0; ni < namesList.length; ni++) {
+        hoisted.push(namesList[ni]);
+      }
+      block = namesList.join(", ") + " = nil";
       rewritten.push(block);
     } else {
       rewritten.push(block);
@@ -775,6 +779,9 @@ function testObfuscated(original, code, names) {
   }
   let stripped = code.replace(/"[^"]*"/g, '""');
   stripped = stripped.replace(/'[^']*'/g, "''");
+  stripped = stripped.replace(/__[A-Za-z0-9_]+/g, "");
+  stripped = stripped.replace(/\b_G\b/g, "");
+  stripped = stripped.replace(/\b_ENV\b/g, "");
   if (/_[A-Za-z0-9]/.test(stripped)) {
     return false;
   }
@@ -788,9 +795,27 @@ function testObfuscated(original, code, names) {
   }
   return true;
 }
+function sleep(ms) {
+  return new Promise(function (res) { setTimeout(res, ms); });
+}
+function getText(el) {
+  if (!el) return "";
+  if (el.tagName === "TEXTAREA" || el.tagName === "INPUT") {
+    return el.value || "";
+  }
+  return el.textContent || "";
+}
+function setText(el, txt) {
+  if (!el) return;
+  if (el.tagName === "TEXTAREA" || el.tagName === "INPUT") {
+    el.value = txt;
+  }
+  el.textContent = txt;
+}
 document.addEventListener("DOMContentLoaded", function () {
   const hamburger = document.getElementById("hamburger");
   const sidebar = document.getElementById("sidebar");
+  const sidebarOverlay = document.getElementById("sidebarOverlay");
   const navItems = document.querySelectorAll(".nav-item");
   const panels = document.querySelectorAll(".tab-panel");
   const inputCode = document.getElementById("inputCode");
@@ -798,92 +823,124 @@ document.addEventListener("DOMContentLoaded", function () {
   const protectBtn = document.getElementById("protectBtn");
   const clearBtn = document.getElementById("clearBtn");
   const copyBtn = document.getElementById("copyBtn");
-  const sidebarOverlay = document.getElementById("sidebarOverlay");
-  const origLanjutan tail `script.js` yang kepotong tadi, langsung sambung dari `const orig`:
-
-```js
   const origBytes = document.getElementById("origBytes");
   const protBytes = document.getElementById("protBytes");
   const growPct = document.getElementById("growPct");
   function refreshIcons() {
-    if (window.lucide) {
-      lucide.createIcons();
-    }
+    try {
+      if (window.lucide) {
+        lucide.createIcons();
+      }
+    } catch (e) {}
   }
-  function toggleSidebar() {
-    sidebar.classList.toggle("open");
-    if (sidebarOverlay) {
-      sidebarOverlay.classList.toggle("open");
-    }
-    refreshIcons();
-  }
-  if (sidebarOverlay) {
-    sidebarOverlay.addEventListener("click", toggleSidebar);
-  }
-  function showTab(tabName) {
-    document.querySelectorAll(".nav-item").forEach(function (item) {
-      item.classList.remove("active");
-    });
-    document.querySelectorAll(".tab-panel").forEach(function (panel) {
-      panel.classList.remove("active");
-    });
-    navItems.forEach(function (item) {
-      item.classList.toggle("active", item.dataset.tab === tabName);
-    });
-    panels.forEach(function (panel) {
-      panel.classList.toggle("active", panel.id === tabName);
-    });
+  function closeSidebar() {
+    if (!sidebar) return;
     sidebar.classList.remove("open");
+    sidebar.classList.remove("active");
     if (sidebarOverlay) {
       sidebarOverlay.classList.remove("open");
+      sidebarOverlay.classList.remove("active");
+      sidebarOverlay.hidden = true;
     }
+    document.body.classList.remove("sidebar-open");
+  }
+  function toggleSidebar(force) {
+    if (!sidebar) return;
+    const shouldOpen = typeof force === "boolean" ? force : !sidebar.classList.contains("open") && !sidebar.classList.contains("active");
+    sidebar.classList.toggle("open", shouldOpen);
+    sidebar.classList.toggle("active", shouldOpen);
+    if (sidebarOverlay) {
+      sidebarOverlay.classList.toggle("open", shouldOpen);
+      sidebarOverlay.classList.toggle("active", shouldOpen);
+      sidebarOverlay.hidden = !shouldOpen;
+    }
+    document.body.classList.toggle("sidebar-open", shouldOpen);
     refreshIcons();
+  }
+  function showTab(tabName) {
+    if (!tabName) return;
+    navItems.forEach(function (item) {
+      const t = item.dataset.tab || item.getAttribute("data-tab") || "";
+      const on = t === tabName;
+      item.classList.toggle("active", on);
+      item.classList.toggle("open", on);
+    });
+    panels.forEach(function (panel) {
+      const t = panel.dataset.tab || panel.id || "";
+      const match = t === tabName || panel.id === tabName || panel.id === "tab-" + tabName || t === "tab-" + tabName;
+      panel.classList.toggle("active", match);
+      panel.hidden = !match;
+    });
+    closeSidebar();
+    refreshIcons();
+  }
+  function updateOrig() {
+    if (origBytes) {
+      setText(origBytes, String(getText(inputCode).length));
+    }
   }
   function clearAll() {
-    inputCode.value = "";
-    outputCode.textContent = "Waiting for input stream...";
-    if (origBytes) {
-      origBytes.textContent = "0";
-    }
-    if (protBytes) {
-      protBytes.textContent = "0";
-    }
-    if (growPct) {
-      growPct.textContent = "0%";
-    }
-    inputCode.focus();
+    setText(inputCode, "");
+    setText(outputCode, "Waiting for input stream...");
+    if (origBytes) setText(origBytes, "0");
+    if (protBytes) setText(protBytes, "0");
+    if (growPct) setText(growPct, "0%");
+    if (inputCode) inputCode.focus();
   }
-  function copyOutput() {
-    const text = outputCode.textContent || "";
-    const area = document.createElement("textarea");
-    area.value = text;
-    area.setAttribute("readonly", "");
-    area.style.position = "fixed";
-    area.style.opacity = "0";
-    document.body.appendChild(area);
-    area.select();
-    document.execCommand("copy");
-    document.body.removeChild(area);
-    copyBtn.innerHTML = '<i data-lucide="copy"></i> Copied to Clipboard';
-    refreshIcons();
-    setTimeout(function () {
-      copyBtn.innerHTML = '<i data-lucide="copy"></i> Copy Protected Output';
+  async function copyOutput() {
+    const text = getText(outputCode);
+    let ok = false;
+    try {
+      if (navigator.clipboard && navigator.clipboard.writeText) {
+        await navigator.clipboard.writeText(text);
+        ok = true;
+      }
+    } catch (e) {
+      ok = false;
+    }
+    if (!ok) {
+      const area = document.createElement("textarea");
+      area.value = text;
+      area.setAttribute("readonly", "");
+      area.style.position = "fixed";
+      area.style.opacity = "0";
+      document.body.appendChild(area);
+      area.select();
+      try {
+        document.execCommand("copy");
+        ok = true;
+      } catch (e) {}
+      document.body.removeChild(area);
+    }
+    if (copyBtn) {
+      const old = copyBtn.innerHTML;
+      copyBtn.innerHTML = '<i data-lucide="check"></i> ' + (ok ? "Copied to Clipboard" : "Copy Failed");
       refreshIcons();
-    }, 1200);
+      setTimeout(function () {
+        copyBtn.innerHTML = old;
+        refreshIcons();
+      }, 1200);
+    }
   }
   async function protect() {
-    const raw = inputCode.value.trim();
+    const raw = getText(inputCode).trim();
     if (!raw) {
-      outputCode.textContent = "Paste Luau code first.";
+      setText(outputCode, "Paste Luau code first.");
       return;
     }
+    if (protectBtn) {
+      protectBtn.disabled = true;
+      protectBtn.style.opacity = "0.6";
+    }
     try {
-      outputCode.textContent = "[1/3] Persulit bentuk code...";
+      setText(outputCode, "[1/3] Persulit bentuk code...");
+      await sleep(30);
       let finalResult = "";
       let passed = false;
       for (let attempt = 0; attempt < 3; attempt++) {
         const result = obfuscate(raw);
-        outputCode.textContent = "[2/3] Tester UNC / sUNC... percobaan " + (attempt + 1);
+        setText(outputCode, "[2/3] Tester UNC / sUNC... percobaan " + (attempt + 1));
+        await sleep(30);
         const ok = testObfuscated(raw, result.code, result.names);
         if (ok) {
           finalResult = result.code;
@@ -892,49 +949,96 @@ document.addEventListener("DOMContentLoaded", function () {
         }
       }
       if (!passed) {
-        outputCode.textContent = "[2/3] Tester UNC / sUNC... FAIL, revisi otomatis, belum dikasih ke output";
-        if (origBytes) {
-          origBytes.textContent = String(raw.length);
-        }
-        if (protBytes) {
-          protBytes.textContent = "0";
-        }
-        if (growPct) {
-          growPct.textContent = "0%";
-        }
+        setText(outputCode, "[2/3] Tester UNC / sUNC... FAIL, revisi otomatis, belum dikasih ke output");
+        if (origBytes) setText(origBytes, String(raw.length));
+        if (protBytes) setText(protBytes, "0");
+        if (growPct) setText(growPct, "0%");
         return;
       }
-      outputCode.textContent = finalResult;
-      if (origBytes) {
-        origBytes.textContent = String(raw.length);
-      }
-      if (protBytes) {
-        protBytes.textContent = String(finalResult.length);
-      }
+      setText(outputCode, finalResult);
+      if (origBytes) setText(origBytes, String(raw.length));
+      if (protBytes) setText(protBytes, String(finalResult.length));
       if (growPct) {
         const pct = raw.length > 0 ? Math.round(((finalResult.length - raw.length) / raw.length) * 100) : 0;
-        growPct.textContent = String(pct) + "%";
+        setText(growPct, String(pct) + "%");
       }
     } catch (err) {
-      outputCode.textContent = "ERROR: " + err.message;
+      setText(outputCode, "ERROR: " + err.message);
+    } finally {
+      if (protectBtn) {
+        protectBtn.disabled = false;
+        protectBtn.style.opacity = "1";
+      }
     }
   }
   if (hamburger) {
-    hamburger.addEventListener("click", toggleSidebar);
+    hamburger.addEventListener("click", function (e) {
+      e.preventDefault();
+      e.stopPropagation();
+      toggleSidebar();
+    });
   }
+  if (sidebarOverlay) {
+    sidebarOverlay.addEventListener("click", function (e) {
+      e.preventDefault();
+      closeSidebar();
+    });
+  }
+  document.addEventListener("keydown", function (e) {
+    if (e.key === "Escape") {
+      closeSidebar();
+    }
+  });
   navItems.forEach(function (item) {
-    item.addEventListener("click", function () {
-      showTab(item.dataset.tab);
+    item.addEventListener("click", function (e) {
+      e.preventDefault();
+      const tab = item.dataset.tab || item.getAttribute("data-tab");
+      showTab(tab);
     });
   });
+  if (inputCode) {
+    inputCode.addEventListener("input", updateOrig);
+  }
   if (protectBtn) {
-    protectBtn.addEventListener("click", protect);
+    protectBtn.addEventListener("click", function (e) {
+      e.preventDefault();
+      protect();
+    });
   }
   if (clearBtn) {
-    clearBtn.addEventListener("click", clearAll);
+    clearBtn.addEventListener("click", function (e) {
+      e.preventDefault();
+      clearAll();
+    });
   }
   if (copyBtn) {
-    copyBtn.addEventListener("click", copyOutput);
+    copyBtn.addEventListener("click", function (e) {
+      e.preventDefault();
+      copyOutput();
+    });
   }
+  if (panels.length > 0) {
+    let hasActive = false;
+    panels.forEach(function (p) {
+      if (p.classList.contains("active")) hasActive = true;
+    });
+    if (!hasActive) {
+      const firstTab = navItems.length > 0 ? (navItems[0].dataset.tab || navItems[0].getAttribute("data-tab")) : null;
+      if (firstTab) {
+        showTab(firstTab);
+      } else {
+        panels[0].classList.add("active");
+        panels[0].hidden = false;
+      }
+    } else {
+      panels.forEach(function (p) {
+        p.hidden = !p.classList.contains("active");
+      });
+    }
+  }
+  if (sidebarOverlay) {
+    sidebarOverlay.hidden = true;
+  }
+  updateOrig();
   refreshIcons();
 });
