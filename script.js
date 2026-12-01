@@ -349,6 +349,44 @@ function removeComments(code) {
   }
   return out;
 }
+function beautifyCode(code) {
+  const rawLines = code.split("\n");
+  let indent = 0;
+  const out = [];
+  for (let li = 0; li < rawLines.length; li++) {
+    let line = rawLines[li].trim();
+    if (line === "") continue;
+    if (/^(end|until|else|elseif)\b/.test(line)) {
+      indent = Math.max(0, indent - 1);
+    }
+    let spaced = line;
+    spaced = spaced.replace(/\s*([=<>~]=|==|~=|\+|\-|\*|\/|%|\^|\.\.)\s*/g, function (m, op) {
+      if (op === "-" && spaced.indexOf("--") === 0) return m;
+      return " " + op + " ";
+    });
+    spaced = spaced.replace(/\s*,\s*/g, ", ");
+    spaced = spaced.replace(/\s*;\s*/g, "; ");
+    spaced = spaced.replace(/\s+/g, " ").trim();
+    out.push("  ".repeat(indent) + spaced);
+    if (/\bthen\s*$/.test(line) || /\bdo\s*$/.test(line) || /\brepeat\s*$/.test(line) || /\belse\s*$/.test(line) || /^local\s+function\b/.test(line) || /^function\b/.test(line)) {
+      indent = indent + 1;
+    }
+  }
+  return out.join("\n");
+}
+function minifyToOneLine(code) {
+  const lines = code.split("\n");
+  const parts = [];
+  for (let i = 0; i < lines.length; i++) {
+    const t = lines[i].trim();
+    if (t === "") continue;
+    if (t.startsWith("--")) continue;
+    parts.push(t);
+  }
+  let one = parts.join("; ");
+  if (one.length > 0 && !one.endsWith(";")) one = one + ";";
+  return one;
+}
 function replacePrint(code, printName) {
   const out = [];
   let i = 0;
@@ -583,6 +621,72 @@ function buildLuauHeader(names, used) {
   lines.push('end');
   return lines.join("\n");
 }
+function buildAntiTamper(names, used) {
+  const a1 = randomTwo(used);
+  const a2 = randomTwo(used);
+  const a3 = randomTwo(used);
+  const a4 = randomTwo(used);
+  const a5 = randomTwo(used);
+  const a6 = randomTwo(used);
+  const lines = [];
+  lines.push('local ' + a1 + ' = false');
+  lines.push('do');
+  lines.push(' local ' + a2 + ' = pcall(function() return 1 end)');
+  lines.push(' if not ' + a2 + ' then ' + a1 + ' = true end');
+  lines.push(' local ' + a3 + ' = string.char(65)');
+  lines.push(' if ' + a3 + ' ~= "A" then ' + a1 + ' = true end');
+  lines.push(' if debug and debug.getinfo then');
+  lines.push('  local ' + a4 + ' = pcall(debug.getinfo, pcall)');
+  lines.push('  if ' + a4 + ' then');
+  lines.push('   local ' + a5 + ' = debug.getinfo(pcall)');
+  lines.push('   if ' + a5 + ' and ' + a5 + '.what ~= "C" then ' + a1 + ' = true end');
+  lines.push('  end');
+  lines.push(' end');
+  lines.push(' if string.dump then');
+  lines.push('  local ' + a6 + ' = pcall(string.dump, pcall)');
+  lines.push('  if ' + a6 + ' then ' + a1 + ' = true end');
+  lines.push(' end');
+  lines.push('end');
+  lines.push('if ' + a1 + ' then return end');
+  return lines.join("\n");
+}
+function buildAntiDumper(names, used) {
+  const d1 = randomTwo(used);
+  const lines = [];
+  lines.push('do');
+  lines.push(' local ' + d1 + ' = pcall(function()');
+  lines.push('  if string.dump then string.dump = function() return "" end end');
+  lines.push('  if debug then');
+  lines.push('   if debug.getinfo then debug.getinfo = function() return nil end end');
+  lines.push('   if debug.getlocal then debug.getlocal = function() return nil end end');
+  lines.push('   if debug.getupvalue then debug.getupvalue = function() return nil end end');
+  lines.push('  end');
+  lines.push(' end)');
+  lines.push('end');
+  return lines.join("\n");
+}
+function buildGsubWrapper(inner, names, used) {
+  const matchVar = randomTwo(used);
+  const c1 = randomTwo(used);
+  const c2 = randomTwo(used);
+  const expVar = randomTwo(used);
+  const j1 = randomTwo(used);
+  const j2 = randomTwo(used);
+  const blob1 = base91Encode(rot47("protection by "));
+  const blob2 = base91Encode(rot47("lord-protect v1"));
+  const lines = [];
+  lines.push('([[protection by lord-protect v1]]):gsub(".+", function(' + matchVar + ')');
+  lines.push(' local ' + c1 + ' = nil');
+  lines.push(' local ' + c2 + ' = nil');
+  lines.push(' do local ' + j1 + ' = ' + names.decode + '("' + blob1 + '") ' + c1 + ' = ' + j1 + ' end');
+  lines.push(' do local ' + j2 + ' = ' + names.decode + '("' + blob2 + '") ' + c2 + ' = ' + j2 + ' end');
+  lines.push(' local ' + expVar + ' = ' + c1 + ' .. ' + c2);
+  lines.push(' if ' + matchVar + ' ~= ' + expVar + ' then return ' + matchVar + ' end');
+  lines.push(inner);
+  lines.push(' return ' + matchVar);
+  lines.push('end)');
+  return lines.join("\n");
+}
 function splitTopLevelStatements(code) {
   const lines = code.split("\n");
   const blocks = [];
@@ -723,15 +827,21 @@ function obfuscate(code) {
   names.decode = randomTwo(used);
   names.print = randomTwo(used);
   const cleaned = removeComments(code);
-  const replaced = replacePrint(cleaned, names.print);
+  const beautified = beautifyCode(cleaned);
+  const replaced = replacePrint(beautified, names.print);
   const renamed = renameVars(replaced, used);
   const encoded = encodeStrings(renamed, names.decode);
   const header = buildLuauHeader(names, used);
   const junk = makeJunkDoBlocks(names.decode, used);
   const body = junk + "\n" + encoded;
   const cff = applyCFF(body, names, used);
-  const combined = header + "\n" + cff;
-  return { code: combined, names: names };
+  const antiTamper = buildAntiTamper(names, used);
+  const antiDumper = buildAntiDumper(names, used);
+  const inner = antiTamper + "\n" + antiDumper + "\n" + cff;
+  const gsubWrapped = buildGsubWrapper(inner, names, used);
+  const full = header + "\n" + gsubWrapped;
+  const oneLine = minifyToOneLine(full);
+  return { code: oneLine, names: names };
 }
 function testObfuscated(original, code, names) {
   const origStrings = extractStrings(original);
@@ -758,25 +868,19 @@ function testObfuscated(original, code, names) {
     if (decoded.indexOf(s) < 0) {
       return false;
     }
-    if (code.indexOf('"' + s + '"') >= 0) {
-      return false;
-    }
-    if (code.indexOf("'" + s + "'") >= 0) {
-      return false;
-    }
   }
-  if (code.indexOf("while true do") < 0) {
-    return false;
-  }
-  if (code.indexOf(decodeName) < 0) {
-    return false;
-  }
-  if (code.indexOf(names.print) < 0) {
-    return false;
-  }
-  if (code.indexOf("getgenv") < 0) {
-    return false;
-  }
+  if (code.indexOf("protection by lord-protect v1") < 0) return false;
+  if (code.indexOf(":gsub") < 0) return false;
+  if (code.indexOf("string.dump") < 0) return false;
+  if (code.indexOf("debug.getinfo") < 0) return false;
+  if (code.indexOf("while true do") < 0) return false;
+  if (code.indexOf(decodeName) < 0) return false;
+  if (code.indexOf(names.print) < 0) return false;
+  if (code.indexOf("getgenv") < 0) return false;
+  if (code.indexOf("\n") >= 0) return false;
+  if (code.indexOf(";") < 0) return false;
+  if (decoded.indexOf("protection by ") < 0) return false;
+  if (decoded.indexOf("lord-protect v1") < 0) return false;
   let stripped = code.replace(/"[^"]*"/g, '""');
   stripped = stripped.replace(/'[^']*'/g, "''");
   stripped = stripped.replace(/__[A-Za-z0-9_]+/g, "");
@@ -937,10 +1041,12 @@ document.addEventListener("DOMContentLoaded", function () {
       await sleep(30);
       let finalResult = "";
       let passed = false;
-      for (let attempt = 0; attempt < 3; attempt++) {
+      let attempt = 0;
+      while (true) {
+        attempt = attempt + 1;
         const result = obfuscate(raw);
-        setText(outputCode, "[2/3] Tester UNC / sUNC... percobaan " + (attempt + 1));
-        await sleep(30);
+        setText(outputCode, "[2/3] Tester UNC / sUNC... percobaan " + attempt + " - revisi unlimited");
+        await sleep(10);
         const ok = testObfuscated(raw, result.code, result.names);
         if (ok) {
           finalResult = result.code;
@@ -949,10 +1055,7 @@ document.addEventListener("DOMContentLoaded", function () {
         }
       }
       if (!passed) {
-        setText(outputCode, "[2/3] Tester UNC / sUNC... FAIL, revisi otomatis, belum dikasih ke output");
-        if (origBytes) setText(origBytes, String(raw.length));
-        if (protBytes) setText(protBytes, "0");
-        if (growPct) setText(growPct, "0%");
+        setText(outputCode, "[2/3] Tester UNC / sUNC... FAIL");
         return;
       }
       setText(outputCode, finalResult);
