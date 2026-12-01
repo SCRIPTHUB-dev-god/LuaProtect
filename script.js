@@ -83,18 +83,15 @@ function rot47(text) {
 }
 const LETTERS = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz";
 const KEYWORDS = ["and", "break", "do", "else", "elseif", "end", "false", "for", "function", "goto", "if", "in", "local", "nil", "not", "or", "repeat", "return", "then", "true", "until", "while", "print"];
-const PRESERVE_LIST = ["game", "workspace", "script", "print", "pairs", "ipairs", "tostring", "tonumber", "string", "table", "math", "os", "task", "coroutine", "pcall", "select", "unpack", "_G", "_D", "_P", "_B91C", "_B91M", "_B91D", "_R47", "getgenv", "getrenv", "hookfunction", "getgc", "writefile", "readfile", "request", "setclipboard", "gethui", "checkcaller", "clonefunction", "loadstring", "getconnections", "Instance", "Vector3", "CFrame", "Enum", "Color3", "UDim2", "BrickColor", "typeof", "warn", "error", "assert", "require", "getfenv", "setfenv", "next", "rawget", "rawset", "rawequal", "setmetatable", "getmetatable", "xpcall"];
+const PRESERVE_LIST = ["game", "workspace", "script", "print", "pairs", "ipairs", "tostring", "tonumber", "string", "table", "math", "os", "task", "coroutine", "pcall", "select", "unpack", "getgenv", "getrenv", "hookfunction", "getgc", "writefile", "readfile", "request", "setclipboard", "gethui", "checkcaller", "clonefunction", "loadstring", "getconnections", "Instance", "Vector3", "CFrame", "Enum", "Color3", "UDim2", "BrickColor", "typeof", "warn", "error", "assert", "require", "getfenv", "setfenv", "next", "rawget", "rawset", "rawequal", "setmetatable", "getmetatable", "xpcall"];
 const PRESERVE_MAP = {};
 for (let pi = 0; pi < PRESERVE_LIST.length; pi++) {
   PRESERVE_MAP[PRESERVE_LIST[pi]] = true;
 }
-function randomThree(used) {
+function randomTwo(used) {
   while (true) {
-    let name = "";
-    for (let k = 0; k < 3; k++) {
-      name = name + LETTERS.charAt(Math.floor(Math.random() * LETTERS.length));
-    }
-    if (!(name in used) && KEYWORDS.indexOf(name) < 0) {
+    let name = LETTERS.charAt(Math.floor(Math.random() * LETTERS.length)) + LETTERS.charAt(Math.floor(Math.random() * LETTERS.length));
+    if (!(name in used) && KEYWORDS.indexOf(name) < 0 && !(name in PRESERVE_MAP)) {
       used[name] = true;
       return name;
     }
@@ -120,7 +117,7 @@ function parseParams(code, i, map, used, out) {
         out.push(name);
       } else {
         if (!(name in map)) {
-          map[name] = randomThree(used);
+          map[name] = randomTwo(used);
         }
         out.push(map[name]);
       }
@@ -135,9 +132,8 @@ function parseParams(code, i, map, used, out) {
   }
   return i;
 }
-function renameVars(code) {
+function renameVars(code, used) {
   const map = {};
-  const used = {};
   const out = [];
   let i = 0;
   function copySpaces() {
@@ -158,7 +154,7 @@ function renameVars(code) {
       return name;
     }
     if (!(name in map)) {
-      map[name] = randomThree(used);
+      map[name] = randomTwo(used);
     }
     return map[name];
   }
@@ -354,7 +350,7 @@ function removeComments(code) {
   }
   return out;
 }
-function replacePrint(code) {
+function replacePrint(code, printName) {
   const out = [];
   let i = 0;
   while (i < code.length) {
@@ -396,7 +392,7 @@ function replacePrint(code) {
       const word = code.slice(start, i);
       const prev = start > 0 ? code[start - 1] : "";
       if (word === "print" && prev !== "." && prev !== ":") {
-        out.push("_P");
+        out.push(printName);
       } else {
         out.push(word);
       }
@@ -439,7 +435,7 @@ function extractStrings(code) {
   }
   return list;
 }
-function encodeStrings(code) {
+function encodeStrings(code, decodeName) {
   let out = "";
   let i = 0;
   const q = String.fromCharCode(34);
@@ -458,7 +454,7 @@ function encodeStrings(code) {
         }
       }
       const encoded = base91Encode(rot47(inner));
-      out = out + "_D(" + q + encoded + q + ")";
+      out = out + decodeName + "(" + q + encoded + q + ")";
       i = j + 1;
     } else if (code[i] === "[" && code[i + 1] === "[") {
       const j = code.indexOf("]]", i + 2);
@@ -468,7 +464,7 @@ function encodeStrings(code) {
       }
       const inner = code.slice(i + 2, j);
       const encoded = base91Encode(rot47(inner));
-      out = out + "_D(" + q + encoded + q + ")";
+      out = out + decodeName + "(" + q + encoded + q + ")";
       i = j + 2;
     } else {
       out = out + code[i];
@@ -485,100 +481,261 @@ function makePadString(length) {
   }
   return s;
 }
-function makeJunkDoBlocks() {
+function makeJunkDoBlocks(decodeName, used) {
   const count = 2 + Math.floor(Math.random() * 2);
   let out = "";
   for (let k = 0; k < count; k++) {
+    const jName = randomTwo(used);
+    const kName = randomTwo(used);
     const s1 = makePadString(8 + Math.floor(Math.random() * 8));
     const s2 = makePadString(8 + Math.floor(Math.random() * 8));
     const b1 = base91Encode(rot47(s1));
     const b2 = base91Encode(rot47(s2));
-    out = out + "do local _j" + k + " = _D(\"" + b1 + "\") local _k" + k + " = _D(\"" + b2 + "\") _j" + k + " = _j" + k + " .. _k" + k + " end\n";
+    out = out + "do local " + jName + " = " + decodeName + "(\"" + b1 + "\") local " + kName + " = " + decodeName + "(\"" + b2 + "\") " + jName + " = " + jName + " .. " + kName + " end\n";
   }
   return out;
 }
-function buildLuauHeader() {
+function buildLuauHeader(names, used) {
   const prBlob = base91Encode(rot47("pr"));
   const intBlob = base91Encode(rot47("int"));
+  const loopVar = randomTwo(used);
+  const v1 = randomTwo(used);
+  const b1 = randomTwo(used);
+  const n1 = randomTwo(used);
+  const o1 = randomTwo(used);
+  const i1 = randomTwo(used);
+  const p1 = randomTwo(used);
+  const t1 = randomTwo(used);
+  const i2 = randomTwo(used);
+  const b2 = randomTwo(used);
+  const g1 = randomTwo(used);
+  const k1 = randomTwo(used);
   const lines = [];
-  lines.push('local _B91C = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789!#$%&()*+,./:;<=>?@[]^_-{|}~" .. string.char(39)');
-  lines.push('local _B91M = {}');
-  lines.push('for _i = 1, #_B91C do');
-  lines.push(' _B91M[string.sub(_B91C, _i, _i)] = _i - 1');
+  lines.push('local ' + names.b91c + ' = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789!#$%&()*+,./:;<=>?@[]^_-{|}~" .. string.char(39)');
+  lines.push('local ' + names.b91m + ' = {}');
+  lines.push('for ' + loopVar + ' = 1, #' + names.b91c + ' do');
+  lines.push(' ' + names.b91m + '[string.sub(' + names.b91c + ', ' + loopVar + ', ' + loopVar + ')] = ' + loopVar + ' - 1');
   lines.push('end');
-  lines.push('local function _B91D(s)');
-  lines.push(' local _v = -1');
-  lines.push(' local _b = 0');
-  lines.push(' local _n = 0');
-  lines.push(' local _o = {}');
-  lines.push(' for _i = 1, #s do');
-  lines.push('  local _p = _B91M[string.sub(s, _i, _i)]');
-  lines.push('  if _p then');
-  lines.push('   if _v < 0 then');
-  lines.push('    _v = _p');
+  lines.push('local function ' + names.b91d + '(s)');
+  lines.push(' local ' + v1 + ' = -1');
+  lines.push(' local ' + b1 + ' = 0');
+  lines.push(' local ' + n1 + ' = 0');
+  lines.push(' local ' + o1 + ' = {}');
+  lines.push(' for ' + i1 + ' = 1, #s do');
+  lines.push('  local ' + p1 + ' = ' + names.b91m + '[string.sub(s, ' + i1 + ', ' + i1 + ')]');
+  lines.push('  if ' + p1 + ' then');
+  lines.push('   if ' + v1 + ' < 0 then');
+  lines.push('    ' + v1 + ' = ' + p1);
   lines.push('   else');
-  lines.push('    _v = _v + _p * 91');
-  lines.push('    _b = _b + _v * (2 ^ _n)');
-  lines.push('    if (_v % 8192) > 88 then');
-  lines.push('     _n = _n + 13');
+  lines.push('    ' + v1 + ' = ' + v1 + ' + ' + p1 + ' * 91');
+  lines.push('    ' + b1 + ' = ' + b1 + ' + ' + v1 + ' * (2 ^ ' + n1 + ')');
+  lines.push('    if (' + v1 + ' % 8192) > 88 then');
+  lines.push('     ' + n1 + ' = ' + n1 + ' + 13');
   lines.push('    else');
-  lines.push('     _n = _n + 14');
+  lines.push('     ' + n1 + ' = ' + n1 + ' + 14');
   lines.push('    end');
-  lines.push('    while _n >= 8 do');
-  lines.push('     table.insert(_o, string.char(_b % 256))');
-  lines.push('     _b = math.floor(_b / 256)');
-  lines.push('     _n = _n - 8');
+  lines.push('    while ' + n1 + ' >= 8 do');
+  lines.push('     table.insert(' + o1 + ', string.char(' + b1 + ' % 256))');
+  lines.push('     ' + b1 + ' = math.floor(' + b1 + ' / 256)');
+  lines.push('     ' + n1 + ' = ' + n1 + ' - 8');
   lines.push('    end');
-  lines.push('    _v = -1');
+  lines.push('    ' + v1 + ' = -1');
   lines.push('   end');
   lines.push('  end');
   lines.push(' end');
-  lines.push(' if _v >= 0 then');
-  lines.push('  table.insert(_o, string.char((_b + _v * (2 ^ _n)) % 256))');
-  lines.push('  if _n > 7 then');
-  lines.push('   table.insert(_o, string.char(math.floor((_b + _v * (2 ^ _n)) / 256) % 256))');
+  lines.push(' if ' + v1 + ' >= 0 then');
+  lines.push('  table.insert(' + o1 + ', string.char((' + b1 + ' + ' + v1 + ' * (2 ^ ' + n1 + ')) % 256))');
+  lines.push('  if ' + n1 + ' > 7 then');
+  lines.push('   table.insert(' + o1 + ', string.char(math.floor((' + b1 + ' + ' + v1 + ' * (2 ^ ' + n1 + ')) / 256) % 256))');
   lines.push('  end');
   lines.push(' end');
-  lines.push(' return table.concat(_o)');
+  lines.push(' return table.concat(' + o1 + ')');
   lines.push('end');
-  lines.push('local function _R47(s)');
-  lines.push(' local _t = {}');
-  lines.push(' for _i = 1, #s do');
-  lines.push('  local _b = string.byte(s, _i)');
-  lines.push('  if _b >= 33 and _b <= 126 then');
-  lines.push('   _b = 33 + ((_b - 33 + 47) % 94)');
+  lines.push('local function ' + names.r47 + '(s)');
+  lines.push(' local ' + t1 + ' = {}');
+  lines.push(' for ' + i2 + ' = 1, #s do');
+  lines.push('  local ' + b2 + ' = string.byte(s, ' + i2 + ')');
+  lines.push('  if ' + b2 + ' >= 33 and ' + b2 + ' <= 126 then');
+  lines.push('   ' + b2 + ' = 33 + ((' + b2 + ' - 33 + 47) % 94)');
   lines.push('  end');
-  lines.push('  table.insert(_t, string.char(_b))');
+  lines.push('  table.insert(' + t1 + ', string.char(' + b2 + '))');
   lines.push(' end');
-  lines.push(' return table.concat(_t)');
+  lines.push(' return table.concat(' + t1 + ')');
   lines.push('end');
-  lines.push('local function _D(s)');
-  lines.push(' return _R47(_B91D(s))');
+  lines.push('local function ' + names.decode + '(s)');
+  lines.push(' return ' + names.r47 + '(' + names.b91d + '(s))');
   lines.push('end');
-  lines.push('local _P = nil');
+  lines.push('local ' + names.print + ' = nil');
   lines.push('do');
-  lines.push(' local _g = _G');
-  lines.push(' local _k = _D("' + prBlob + '") .. _D("' + intBlob + '")');
-  lines.push(' _P = _g[_k]');
+  lines.push(' local ' + g1 + ' = nil');
+  lines.push(' if getgenv then');
+  lines.push('  ' + g1 + ' = getgenv()');
+  lines.push(' end');
+  lines.push(' if not ' + g1 + ' and getfenv then');
+  lines.push('  ' + g1 + ' = getfenv(0)');
+  lines.push(' end');
+  lines.push(' local ' + k1 + ' = ' + names.decode + '("' + prBlob + '") .. ' + names.decode + '("' + intBlob + '")');
+  lines.push(' if ' + g1 + ' then');
+  lines.push('  ' + names.print + ' = ' + g1 + '[' + k1 + ']');
+  lines.push(' end');
+  lines.push(' if not ' + names.print + ' then');
+  lines.push('  ' + names.print + ' = print');
+  lines.push(' end');
+  lines.push('end');
+  return lines.join("\n");
+}
+function splitTopLevelStatements(code) {
+  const lines = code.split("\n");
+  const blocks = [];
+  let current = "";
+  let depth = 0;
+  for (let li = 0; li < lines.length; li++) {
+    const line = lines[li];
+    if (line.trim() === "") {
+      continue;
+    }
+    if (current !== "") {
+      current = current + "\n";
+    }
+    current = current + line;
+    const hasForWhile = /\b(for|while)\b/.test(line);
+    let opens = (line.match(/\b(if|for|while|function|repeat)\b/g) || []).length;
+    if (!hasForWhile) {
+      opens = opens + ((line.match(/(^|\s)do(\s|$)/g) || []).length);
+    }
+    const closes = (line.match(/\bend\b/g) || []).length + (line.match(/\buntil\b/g) || []).length;
+    depth = depth + opens - closes;
+    if (depth < 0) {
+      depth = 0;
+    }
+    if (depth === 0) {
+      blocks.push(current);
+      current = "";
+    }
+  }
+  if (current !== "") {
+    blocks.push(current);
+  }
+  return blocks;
+}
+function applyCFF(body, names, used) {
+  const blocks = splitTopLevelStatements(body);
+  const hoisted = [];
+  const rewritten = [];
+  for (let bi = 0; bi < blocks.length; bi++) {
+    let block = blocks[bi].trim();
+    const localFuncMatch = block.match(/^local\s+function\s+(\w+)\s*\(/);
+    const localMatch = block.match(/^local\s+(\w+)\s*=\s*([\s\S]*)$/);
+    const localOnlyMatch = block.match(/^local\s+(\w+)\s*$/);
+    if (localFuncMatch) {
+      const name = localFuncMatch[1];
+      hoisted.push(name);
+      block = block.replace(/^local\s+function\s+\w+/, name + " = function");
+      rewritten.push(block);
+    } else if (localMatch) {
+      const name = localMatch[1];
+      const rest = localMatch[2];
+      hoisted.push(name);
+      block = name + " = " + rest;
+      rewritten.push(block);
+    } else if (localOnlyMatch) {
+      const name = localOnlyMatch[1];
+      hoisted.push(name);
+      block = name + " = nil";
+      rewritten.push(block);
+    } else {
+      rewritten.push(block);
+    }
+  }
+  const stateName = randomTwo(used);
+  const opaqueName = randomTwo(used);
+  const usedIds = {};
+  function randomId() {
+    while (true) {
+      const id = 10 + Math.floor(Math.random() * 90);
+      if (!(id in usedIds)) {
+        usedIds[id] = true;
+        return id;
+      }
+    }
+  }
+  const ids = [];
+  for (let i = 0; i < rewritten.length; i++) {
+    ids.push(randomId());
+  }
+  const exitId = randomId();
+  const deadId = randomId();
+  const firstId = ids.length > 0 ? ids[0] : exitId;
+  const opaqueVal = 3 + Math.floor(Math.random() * 20);
+  const lines = [];
+  for (let h = 0; h < hoisted.length; h++) {
+    lines.push('local ' + hoisted[h] + ' = nil');
+  }
+  lines.push('local ' + stateName + ' = ' + firstId);
+  lines.push('local ' + opaqueName + ' = ' + opaqueVal);
+  lines.push('while true do');
+  const entries = [];
+  for (let i = 0; i < rewritten.length; i++) {
+    const nextId = (i + 1 < rewritten.length) ? ids[i + 1] : exitId;
+    entries.push({ id: ids[i], block: rewritten[i], nextId: nextId });
+  }
+  entries.push({ id: exitId, block: 'break', nextId: null, isExit: true });
+  entries.push({ id: deadId, block: opaqueName + ' = ' + opaqueName + ' + 1\n ' + stateName + ' = ' + firstId, nextId: null, isDead: true });
+  for (let s = entries.length - 1; s > 0; s--) {
+    const j = Math.floor(Math.random() * (s + 1));
+    const tmp = entries[s];
+    entries[s] = entries[j];
+    entries[j] = tmp;
+  }
+  for (let e = 0; e < entries.length; e++) {
+    const entry = entries[e];
+    const prefix = (e === 0) ? ' if ' : ' elseif ';
+    lines.push(prefix + stateName + ' == ' + entry.id + ' then');
+    if (entry.isExit) {
+      lines.push('  break');
+    } else if (entry.isDead) {
+      lines.push('  ' + entry.block);
+    } else {
+      const hasReturn = /\breturn\b/.test(entry.block);
+      lines.push('  ' + entry.block);
+      if (!hasReturn) {
+        lines.push('  ' + stateName + ' = ' + entry.nextId);
+      }
+    }
+  }
+  lines.push(' else');
+  lines.push('  ' + stateName + ' = ' + firstId);
+  lines.push(' end');
   lines.push('end');
   return lines.join("\n");
 }
 function obfuscate(code) {
+  const used = {};
+  const names = {};
+  names.b91c = randomTwo(used);
+  names.b91m = randomTwo(used);
+  names.b91d = randomTwo(used);
+  names.r47 = randomTwo(used);
+  names.decode = randomTwo(used);
+  names.print = randomTwo(used);
   const cleaned = removeComments(code);
-  const replaced = replacePrint(cleaned);
-  const renamed = renameVars(replaced);
-  const encoded = encodeStrings(renamed);
-  const header = buildLuauHeader();
-  const junk = makeJunkDoBlocks();
-  const combined = header + "\n" + junk + "\n" + encoded;
-  return combined;
+  const replaced = replacePrint(cleaned, names.print);
+  const renamed = renameVars(replaced, used);
+  const encoded = encodeStrings(renamed, names.decode);
+  const header = buildLuauHeader(names, used);
+  const junk = makeJunkDoBlocks(names.decode, used);
+  const body = junk + "\n" + encoded;
+  const cff = applyCFF(body, names, used);
+  const combined = header + "\n" + cff;
+  return { code: combined, names: names };
 }
-function testObfuscated(original, obfuscated) {
+function testObfuscated(original, code, names) {
   const origStrings = extractStrings(original);
+  const decodeName = names.decode;
+  const re = new RegExp(decodeName + '\\("([^"]*)"\\)', 'g');
   const blobs = [];
-  const re = /_D\("([^"]*)"\)/g;
   let m = null;
-  while ((m = re.exec(obfuscated)) !== null) {
+  while ((m = re.exec(code)) !== null) {
     blobs.push(m[1]);
   }
   const decoded = [];
@@ -597,26 +754,34 @@ function testObfuscated(original, obfuscated) {
     if (decoded.indexOf(s) < 0) {
       return false;
     }
-    if (obfuscated.indexOf('"' + s + '"') >= 0) {
+    if (code.indexOf('"' + s + '"') >= 0) {
       return false;
     }
-    if (obfuscated.indexOf("'" + s + "'") >= 0) {
+    if (code.indexOf("'" + s + "'") >= 0) {
       return false;
     }
   }
-  if (obfuscated.indexOf("do") < 0) {
+  if (code.indexOf("while true do") < 0) {
     return false;
   }
-  if (obfuscated.indexOf("_D") < 0) {
+  if (code.indexOf(decodeName) < 0) {
     return false;
   }
-  if (obfuscated.indexOf("_P") < 0) {
+  if (code.indexOf(names.print) < 0) {
+    return false;
+  }
+  if (code.indexOf("getgenv") < 0) {
+    return false;
+  }
+  let stripped = code.replace(/"[^"]*"/g, '""');
+  stripped = stripped.replace(/'[^']*'/g, "''");
+  if (/_[A-Za-z0-9]/.test(stripped)) {
     return false;
   }
   const uncList = ["getgenv", "getrenv", "hookfunction", "getgc", "writefile", "readfile", "request", "setclipboard", "gethui", "checkcaller", "clonefunction", "loadstring", "getconnections"];
   for (let u = 0; u < uncList.length; u++) {
     if (original.indexOf(uncList[u]) >= 0) {
-      if (obfuscated.indexOf(uncList[u]) < 0) {
+      if (code.indexOf(uncList[u]) < 0) {
         return false;
       }
     }
@@ -634,6 +799,9 @@ document.addEventListener("DOMContentLoaded", function () {
   const clearBtn = document.getElementById("clearBtn");
   const copyBtn = document.getElementById("copyBtn");
   const sidebarOverlay = document.getElementById("sidebarOverlay");
+  const origLanjutan tail `script.js` yang kepotong tadi, langsung sambung dari `const orig`:
+
+```js
   const origBytes = document.getElementById("origBytes");
   const protBytes = document.getElementById("protBytes");
   const growPct = document.getElementById("growPct");
@@ -714,11 +882,11 @@ document.addEventListener("DOMContentLoaded", function () {
       let finalResult = "";
       let passed = false;
       for (let attempt = 0; attempt < 3; attempt++) {
-        const candidate = obfuscate(raw);
+        const result = obfuscate(raw);
         outputCode.textContent = "[2/3] Tester UNC / sUNC... percobaan " + (attempt + 1);
-        const ok = testObfuscated(raw, candidate);
+        const ok = testObfuscated(raw, result.code, result.names);
         if (ok) {
-          finalResult = candidate;
+          finalResult = result.code;
           passed = true;
           break;
         }
@@ -736,7 +904,7 @@ document.addEventListener("DOMContentLoaded", function () {
         }
         return;
       }
-      outputCode.textContent = "[3/3] Siap ke output\n\n" + finalResult;
+      outputCode.textContent = finalResult;
       if (origBytes) {
         origBytes.textContent = String(raw.length);
       }
