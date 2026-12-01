@@ -634,6 +634,9 @@ document.addEventListener("DOMContentLoaded", function () {
   const clearBtn = document.getElementById("clearBtn");
   const copyBtn = document.getElementById("copyBtn");
   const sidebarOverlay = document.getElementById("sidebarOverlay");
+  const origBytes = document.getElementById("origBytes");
+  const protBytes = document.getElementById("protBytes");
+  const growPct = document.getElementById("growPct");
   function refreshIcons() {
     if (window.lucide) {
       lucide.createIcons();
@@ -671,6 +674,15 @@ document.addEventListener("DOMContentLoaded", function () {
   function clearAll() {
     inputCode.value = "";
     outputCode.textContent = "Waiting for input stream...";
+    if (origBytes) {
+      origBytes.textContent = "0";
+    }
+    if (protBytes) {
+      protBytes.textContent = "0";
+    }
+    if (growPct) {
+      growPct.textContent = "0%";
+    }
     inputCode.focus();
   }
   function copyOutput() {
@@ -684,9 +696,11 @@ document.addEventListener("DOMContentLoaded", function () {
     area.select();
     document.execCommand("copy");
     document.body.removeChild(area);
-    copyBtn.textContent = "Copied to Clipboard";
+    copyBtn.innerHTML = '<i data-lucide="copy"></i> Copied to Clipboard';
+    refreshIcons();
     setTimeout(function () {
-      copyBtn.textContent = "Copy Protected Output";
+      copyBtn.innerHTML = '<i data-lucide="copy"></i> Copy Protected Output';
+      refreshIcons();
     }, 1200);
   }
   async function protect() {
@@ -711,9 +725,28 @@ document.addEventListener("DOMContentLoaded", function () {
       }
       if (!passed) {
         outputCode.textContent = "[2/3] Tester UNC / sUNC... FAIL, revisi otomatis, belum dikasih ke output";
+        if (origBytes) {
+          origBytes.textContent = String(raw.length);
+        }
+        if (protBytes) {
+          protBytes.textContent = "0";
+        }
+        if (growPct) {
+          growPct.textContent = "0%";
+        }
         return;
       }
       outputCode.textContent = "[3/3] Siap ke output\n\n" + finalResult;
+      if (origBytes) {
+        origBytes.textContent = String(raw.length);
+      }
+      if (protBytes) {
+        protBytes.textContent = String(finalResult.length);
+      }
+      if (growPct) {
+        const pct = raw.length > 0 ? Math.round(((finalResult.length - raw.length) / raw.length) * 100) : 0;
+        growPct.textContent = String(pct) + "%";
+      }
     } catch (err) {
       outputCode.textContent = "ERROR: " + err.message;
     }
