@@ -1,107 +1,739 @@
-const hamburger = document.getElementById("hamburger");
-const sidebar = document.getElementById("sidebar");
-const navItems = document.querySelectorAll(".nav-item");
-const panels = document.querySelectorAll(".tab-panel");
-const inputCode = document.getElementById("inputCode");
-const outputCode = document.getElementById("outputCode");
-const protectBtn = document.getElementById("protectBtn");
-const clearBtn = document.getElementById("clearBtn");
-const copyBtn = document.getElementById("copyBtn");
-const sidebarOverlay = document.getElementById("sidebarOverlay");
-
-function refreshIcons() {
-  if (window.lucide) {
-    lucide.createIcons();
+const B91_CHARS = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789!#$%&()*+,./:;<=>?@[]^_-{|}~" + String.fromCharCode(39);
+const B91_MAP = {};
+for (let _i = 0; _i < B91_CHARS.length; _i++) {
+  B91_MAP[B91_CHARS[_i]] = _i;
+}
+function base91Encode(data) {
+  const bytes = new TextEncoder().encode(data);
+  let b = 0;
+  let n = 0;
+  let out = "";
+  for (const byte of bytes) {
+    b = b | (byte << n);
+    n = n + 8;
+    if (n > 13) {
+      let v = b & 8191;
+      if (v > 88) {
+        b = b >> 13;
+        n = n - 13;
+      } else {
+        v = b & 16383;
+        b = b >> 14;
+        n = n - 14;
+      }
+      out = out + B91_CHARS[v % 91];
+      out = out + B91_CHARS[Math.floor(v / 91)];
+    }
+  }
+  if (n > 0) {
+    out = out + B91_CHARS[b % 91];
+    if (n > 7 || b > 90) {
+      out = out + B91_CHARS[Math.floor(b / 91)];
+    }
+  }
+  return out;
+}
+function base91Decode(text) {
+  let v = -1;
+  let b = 0;
+  let n = 0;
+  const out = [];
+  for (const ch of text) {
+    if (!(ch in B91_MAP)) {
+      continue;
+    }
+    const p = B91_MAP[ch];
+    if (v < 0) {
+      v = p;
+    } else {
+      v = v + p * 91;
+      b = b | (v << n);
+      if ((v & 8191) > 88) {
+        n = n + 13;
+      } else {
+        n = n + 14;
+      }
+      while (n >= 8) {
+        out.push(b & 255);
+        b = b >> 8;
+        n = n - 8;
+      }
+      v = -1;
+    }
+  }
+  if (v >= 0) {
+    out.push((b | (v << n)) & 255);
+    if (n > 7) {
+      out.push(((b | (v << n)) >> 8) & 255);
+    }
+  }
+  return new TextDecoder().decode(new Uint8Array(out));
+}
+function rot47(text) {
+  let out = "";
+  for (let i = 0; i < text.length; i++) {
+    const c = text.charCodeAt(i);
+    if (c >= 33 && c <= 126) {
+      out += String.fromCharCode(33 + ((c - 33 + 47) % 94));
+    } else {
+      out += text.charAt(i);
+    }
+  }
+  return out;
+}
+const LETTERS = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz";
+const KEYWORDS = ["and", "break", "do", "else", "elseif", "end", "false", "for", "function", "goto", "if", "in", "local", "nil", "not", "or", "repeat", "return", "then", "true", "until", "while", "print"];
+const PRESERVE_LIST = ["game", "workspace", "script", "print", "pairs", "ipairs", "tostring", "tonumber", "string", "table", "math", "os", "task", "coroutine", "pcall", "select", "unpack", "_G", "_D", "_P", "_B91C", "_B91M", "_B91D", "_R47", "getgenv", "getrenv", "hookfunction", "getgc", "writefile", "readfile", "request", "setclipboard", "gethui", "checkcaller", "clonefunction", "loadstring", "getconnections", "Instance", "Vector3", "CFrame", "Enum", "Color3", "UDim2", "BrickColor", "typeof", "warn", "error", "assert", "require", "getfenv", "setfenv", "next", "rawget", "rawset", "rawequal", "setmetatable", "getmetatable", "xpcall"];
+const PRESERVE_MAP = {};
+for (let pi = 0; pi < PRESERVE_LIST.length; pi++) {
+  PRESERVE_MAP[PRESERVE_LIST[pi]] = true;
+}
+function randomThree(used) {
+  while (true) {
+    let name = "";
+    for (let k = 0; k < 3; k++) {
+      name = name + LETTERS.charAt(Math.floor(Math.random() * LETTERS.length));
+    }
+    if (!(name in used) && KEYWORDS.indexOf(name) < 0) {
+      used[name] = true;
+      return name;
+    }
   }
 }
-
-function toggleSidebar() {
-  sidebar.classList.toggle("open");
-
-  if (sidebarOverlay) {
-    sidebarOverlay.classList.toggle("open");
+function isNameChar(ch) {
+  return (ch >= "a" && ch <= "z") || (ch >= "A" && ch <= "Z") || (ch >= "0" && ch <= "9") || ch === "_";
+}
+function isNameStart(ch) {
+  return (ch >= "a" && ch <= "z") || (ch >= "A" && ch <= "Z") || ch === "_";
+}
+function parseParams(code, i, map, used, out) {
+  out.push("(");
+  i = i + 1;
+  while (i < code.length && code[i] !== ")") {
+    if (isNameStart(code[i])) {
+      const start = i;
+      while (i < code.length && isNameChar(code[i])) {
+        i = i + 1;
+      }
+      const name = code.slice(start, i);
+      if (name in PRESERVE_MAP) {
+        out.push(name);
+      } else {
+        if (!(name in map)) {
+          map[name] = randomThree(used);
+        }
+        out.push(map[name]);
+      }
+    } else {
+      out.push(code[i]);
+      i = i + 1;
+    }
   }
-
-  refreshIcons();
-}
-
-if (sidebarOverlay) {
-  sidebarOverlay.addEventListener("click", toggleSidebar);
-}
-
-function showTab(tabName) {
-  document.querySelectorAll(".nav-item").forEach(function (item) {
-    item.classList.remove("active");
-  });
-
-  document.querySelectorAll(".tab-panel").forEach(function (panel) {
-    panel.classList.remove("active");
-  });
-
-  navItems.forEach(function (item) {
-    item.classList.toggle("active", item.dataset.tab === tabName);
-  });
-
-  panels.forEach(function (panel) {
-    panel.classList.toggle("active", panel.id === tabName);
-  });
-
-  sidebar.classList.remove("open");
-
-  if (sidebarOverlay) {
-    sidebarOverlay.classList.remove("open");
+  if (i < code.length && code[i] === ")") {
+    out.push(")");
+    i = i + 1;
   }
-
-  refreshIcons();
+  return i;
 }
-
-function clearAll() {
-  inputCode.value = "";
-  outputCode.textContent = "Waiting for input stream...";
-  inputCode.focus();
+function renameVars(code) {
+  const map = {};
+  const used = {};
+  const out = [];
+  let i = 0;
+  function copySpaces() {
+    while (i < code.length && (code[i] === " " || code[i] === String.fromCharCode(9) || code[i] === String.fromCharCode(10) || code[i] === String.fromCharCode(13))) {
+      out.push(code[i]);
+      i = i + 1;
+    }
+  }
+  function readName() {
+    const start = i;
+    while (i < code.length && isNameChar(code[i])) {
+      i = i + 1;
+    }
+    return code.slice(start, i);
+  }
+  function mapName(name) {
+    if (name in PRESERVE_MAP) {
+      return name;
+    }
+    if (!(name in map)) {
+      map[name] = randomThree(used);
+    }
+    return map[name];
+  }
+  while (i < code.length) {
+    const ch = code[i];
+    if (ch === String.fromCharCode(34) || ch === String.fromCharCode(39)) {
+      const quote = ch;
+      let j = i + 1;
+      while (j < code.length) {
+        if (code[j] === quote && code[j - 1] !== String.fromCharCode(92)) {
+          break;
+        }
+        j = j + 1;
+      }
+      out.push(code.slice(i, j + 1));
+      i = j + 1;
+    } else if (ch === String.fromCharCode(91) && code[i + 1] === String.fromCharCode(91)) {
+      let j = code.indexOf("]]", i + 2);
+      if (j < 0) {
+        j = code.length - 1;
+      } else {
+        j = j + 1;
+      }
+      out.push(code.slice(i, j + 1));
+      i = j + 1;
+    } else if (ch === "." && code[i + 1] === ".") {
+      out.push("..");
+      i = i + 2;
+    } else if (ch === String.fromCharCode(46) || ch === String.fromCharCode(58)) {
+      out.push(ch);
+      i = i + 1;
+      while (i < code.length && code[i] === " ") {
+        out.push(code[i]);
+        i = i + 1;
+      }
+      const start = i;
+      while (i < code.length && isNameChar(code[i])) {
+        i = i + 1;
+      }
+      out.push(code.slice(start, i));
+    } else if (isNameStart(ch)) {
+      const start = i;
+      while (i < code.length && isNameChar(code[i])) {
+        i = i + 1;
+      }
+      const word = code.slice(start, i);
+      if (word === "local") {
+        out.push(word);
+        copySpaces();
+        if (code.slice(i, i + 8) === "function" && (i + 8 >= code.length || !isNameChar(code[i + 8]))) {
+          out.push("function");
+          i = i + 8;
+          copySpaces();
+          const fname = readName();
+          if (fname) {
+            out.push(mapName(fname));
+          }
+          copySpaces();
+          if (i < code.length && code[i] === "(") {
+            i = parseParams(code, i, map, used, out);
+          }
+        } else {
+          while (true) {
+            const nstart = i;
+            while (i < code.length && isNameChar(code[i])) {
+              i = i + 1;
+            }
+            const name = code.slice(nstart, i);
+            if (!name) {
+              break;
+            }
+            out.push(mapName(name));
+            copySpaces();
+            if (i < code.length && code[i] === ",") {
+              out.push(",");
+              i = i + 1;
+              copySpaces();
+              continue;
+            }
+            break;
+          }
+        }
+      } else if (word === "function") {
+        out.push(word);
+        copySpaces();
+        if (i < code.length && code[i] === "(") {
+          i = parseParams(code, i, map, used, out);
+        } else {
+          const fname = readName();
+          if (fname) {
+            if (fname in map) {
+              out.push(map[fname]);
+            } else {
+              out.push(fname);
+            }
+          }
+          while (i < code.length && (code[i] === "." || code[i] === ":")) {
+            out.push(code[i]);
+            i = i + 1;
+            copySpaces();
+            const prop = readName();
+            out.push(prop);
+          }
+          copySpaces();
+          if (i < code.length && code[i] === "(") {
+            i = parseParams(code, i, map, used, out);
+          }
+        }
+      } else if (word === "for") {
+        out.push(word);
+        copySpaces();
+        while (true) {
+          const nstart = i;
+          while (i < code.length && isNameChar(code[i])) {
+            i = i + 1;
+          }
+          const name = code.slice(nstart, i);
+          if (!name) {
+            break;
+          }
+          out.push(mapName(name));
+          copySpaces();
+          if (i < code.length && code[i] === ",") {
+            out.push(",");
+            i = i + 1;
+            copySpaces();
+            continue;
+          }
+          if (code.slice(i, i + 2) === "in" && (i + 2 >= code.length || !isNameChar(code[i + 2]))) {
+            out.push("in");
+            i = i + 2;
+          }
+          break;
+        }
+      } else if (KEYWORDS.indexOf(word) >= 0) {
+        out.push(word);
+      } else if (word in map) {
+        out.push(map[word]);
+      } else if (word in PRESERVE_MAP) {
+        out.push(word);
+      } else {
+        out.push(word);
+      }
+    } else {
+      out.push(ch);
+      i = i + 1;
+    }
+  }
+  return out.join("");
 }
-
-function copyOutput() {
-  const text = outputCode.textContent || "";
-  const area = document.createElement("textarea");
-
-  area.value = text;
-  area.setAttribute("readonly", "");
-  area.style.position = "fixed";
-  area.style.opacity = "0";
-
-  document.body.appendChild(area);
-  area.select();
-  document.execCommand("copy");
-  document.body.removeChild(area);
-
-  copyBtn.textContent = "Copied to Clipboard";
-
-  setTimeout(function () {
-    copyBtn.textContent = "Copy Protected Output";
-  }, 1200);
+function removeComments(code) {
+  let out = "";
+  let i = 0;
+  while (i < code.length) {
+    if (code[i] === "-" && code[i + 1] === "-") {
+      if (code[i + 2] === "[" && code[i + 3] === "[") {
+        const j = code.indexOf("]]", i + 4);
+        if (j < 0) {
+          break;
+        }
+        i = j + 2;
+        out = out + String.fromCharCode(10);
+      } else {
+        while (i < code.length && code[i] !== String.fromCharCode(10)) {
+          i = i + 1;
+        }
+        out = out + String.fromCharCode(10);
+      }
+    } else if (code[i] === String.fromCharCode(34) || code[i] === String.fromCharCode(39)) {
+      const q = code[i];
+      out = out + code[i];
+      i = i + 1;
+      while (i < code.length) {
+        out = out + code[i];
+        if (code[i] === q && code[i - 1] !== String.fromCharCode(92)) {
+          i = i + 1;
+          break;
+        }
+        i = i + 1;
+      }
+    } else if (code[i] === "[" && code[i + 1] === "[") {
+      const j = code.indexOf("]]", i + 2);
+      if (j < 0) {
+        out = out + code.slice(i);
+        break;
+      }
+      out = out + code.slice(i, j + 2);
+      i = j + 2;
+    } else {
+      out = out + code[i];
+      i = i + 1;
+    }
+  }
+  return out;
 }
-
-if (hamburger) {
-  hamburger.addEventListener("click", toggleSidebar);
+function replacePrint(code) {
+  const out = [];
+  let i = 0;
+  while (i < code.length) {
+    const ch = code[i];
+    if (ch === String.fromCharCode(34) || ch === String.fromCharCode(39)) {
+      const q = ch;
+      out.push(ch);
+      i = i + 1;
+      while (i < code.length) {
+        out.push(code[i]);
+        if (code[i] === String.fromCharCode(92) && i + 1 < code.length) {
+          out.push(code[i + 1]);
+          i = i + 2;
+          continue;
+        }
+        if (code[i] === q) {
+          i = i + 1;
+          break;
+        }
+        i = i + 1;
+      }
+      continue;
+    }
+    if (ch === "[" && code[i + 1] === "[") {
+      const j = code.indexOf("]]", i + 2);
+      if (j < 0) {
+        out.push(code.slice(i));
+        break;
+      }
+      out.push(code.slice(i, j + 2));
+      i = j + 2;
+      continue;
+    }
+    if (isNameStart(ch)) {
+      const start = i;
+      while (i < code.length && isNameChar(code[i])) {
+        i = i + 1;
+      }
+      const word = code.slice(start, i);
+      const prev = start > 0 ? code[start - 1] : "";
+      if (word === "print" && prev !== "." && prev !== ":") {
+        out.push("_P");
+      } else {
+        out.push(word);
+      }
+      continue;
+    }
+    out.push(ch);
+    i = i + 1;
+  }
+  return out.join("");
 }
-
-navItems.forEach(function (item) {
-  item.addEventListener("click", function () {
-    showTab(item.dataset.tab);
-  });
-});
-
-if (clearBtn) {
-  clearBtn.addEventListener("click", clearAll);
+function extractStrings(code) {
+  const list = [];
+  let i = 0;
+  while (i < code.length) {
+    if (code[i] === String.fromCharCode(34) || code[i] === String.fromCharCode(39)) {
+      const q = code[i];
+      let j = i + 1;
+      let inner = "";
+      while (j < code.length && code[j] !== q) {
+        if (code[j] === String.fromCharCode(92) && j + 1 < code.length) {
+          inner = inner + code[j] + code[j + 1];
+          j = j + 2;
+        } else {
+          inner = inner + code[j];
+          j = j + 1;
+        }
+      }
+      list.push(inner);
+      i = j + 1;
+    } else if (code[i] === "[" && code[i + 1] === "[") {
+      const j = code.indexOf("]]", i + 2);
+      if (j < 0) {
+        break;
+      }
+      list.push(code.slice(i + 2, j));
+      i = j + 2;
+    } else {
+      i = i + 1;
+    }
+  }
+  return list;
 }
-
-if (copyBtn) {
-  copyBtn.addEventListener("click", copyOutput);
+function encodeStrings(code) {
+  let out = "";
+  let i = 0;
+  const q = String.fromCharCode(34);
+  while (i < code.length) {
+    if (code[i] === String.fromCharCode(34) || code[i] === String.fromCharCode(39)) {
+      const quote = code[i];
+      let j = i + 1;
+      let inner = "";
+      while (j < code.length && code[j] !== quote) {
+        if (code[j] === String.fromCharCode(92) && j + 1 < code.length) {
+          inner = inner + code[j] + code[j + 1];
+          j = j + 2;
+        } else {
+          inner = inner + code[j];
+          j = j + 1;
+        }
+      }
+      const encoded = base91Encode(rot47(inner));
+      out = out + "_D(" + q + encoded + q + ")";
+      i = j + 1;
+    } else if (code[i] === "[" && code[i + 1] === "[") {
+      const j = code.indexOf("]]", i + 2);
+      if (j < 0) {
+        out = out + code.slice(i);
+        break;
+      }
+      const inner = code.slice(i + 2, j);
+      const encoded = base91Encode(rot47(inner));
+      out = out + "_D(" + q + encoded + q + ")";
+      i = j + 2;
+    } else {
+      out = out + code[i];
+      i = i + 1;
+    }
+  }
+  return out;
 }
-
+function makePadString(length) {
+  const chars = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789";
+  let s = "";
+  for (let i = 0; i < length; i++) {
+    s = s + chars.charAt(Math.floor(Math.random() * chars.length));
+  }
+  return s;
+}
+function makeJunkDoBlocks() {
+  const count = 2 + Math.floor(Math.random() * 2);
+  let out = "";
+  for (let k = 0; k < count; k++) {
+    const s1 = makePadString(8 + Math.floor(Math.random() * 8));
+    const s2 = makePadString(8 + Math.floor(Math.random() * 8));
+    const b1 = base91Encode(rot47(s1));
+    const b2 = base91Encode(rot47(s2));
+    out = out + "do local _j" + k + " = _D(\"" + b1 + "\") local _k" + k + " = _D(\"" + b2 + "\") _j" + k + " = _j" + k + " .. _k" + k + " end\n";
+  }
+  return out;
+}
+function buildLuauHeader() {
+  const prBlob = base91Encode(rot47("pr"));
+  const intBlob = base91Encode(rot47("int"));
+  const lines = [];
+  lines.push('local _B91C = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789!#$%&()*+,./:;<=>?@[]^_-{|}~" .. string.char(39)');
+  lines.push('local _B91M = {}');
+  lines.push('for _i = 1, #_B91C do');
+  lines.push(' _B91M[string.sub(_B91C, _i, _i)] = _i - 1');
+  lines.push('end');
+  lines.push('local function _B91D(s)');
+  lines.push(' local _v = -1');
+  lines.push(' local _b = 0');
+  lines.push(' local _n = 0');
+  lines.push(' local _o = {}');
+  lines.push(' for _i = 1, #s do');
+  lines.push('  local _p = _B91M[string.sub(s, _i, _i)]');
+  lines.push('  if _p then');
+  lines.push('   if _v < 0 then');
+  lines.push('    _v = _p');
+  lines.push('   else');
+  lines.push('    _v = _v + _p * 91');
+  lines.push('    _b = _b + _v * (2 ^ _n)');
+  lines.push('    if (_v % 8192) > 88 then');
+  lines.push('     _n = _n + 13');
+  lines.push('    else');
+  lines.push('     _n = _n + 14');
+  lines.push('    end');
+  lines.push('    while _n >= 8 do');
+  lines.push('     table.insert(_o, string.char(_b % 256))');
+  lines.push('     _b = math.floor(_b / 256)');
+  lines.push('     _n = _n - 8');
+  lines.push('    end');
+  lines.push('    _v = -1');
+  lines.push('   end');
+  lines.push('  end');
+  lines.push(' end');
+  lines.push(' if _v >= 0 then');
+  lines.push('  table.insert(_o, string.char((_b + _v * (2 ^ _n)) % 256))');
+  lines.push('  if _n > 7 then');
+  lines.push('   table.insert(_o, string.char(math.floor((_b + _v * (2 ^ _n)) / 256) % 256))');
+  lines.push('  end');
+  lines.push(' end');
+  lines.push(' return table.concat(_o)');
+  lines.push('end');
+  lines.push('local function _R47(s)');
+  lines.push(' local _t = {}');
+  lines.push(' for _i = 1, #s do');
+  lines.push('  local _b = string.byte(s, _i)');
+  lines.push('  if _b >= 33 and _b <= 126 then');
+  lines.push('   _b = 33 + ((_b - 33 + 47) % 94)');
+  lines.push('  end');
+  lines.push('  table.insert(_t, string.char(_b))');
+  lines.push(' end');
+  lines.push(' return table.concat(_t)');
+  lines.push('end');
+  lines.push('local function _D(s)');
+  lines.push(' return _R47(_B91D(s))');
+  lines.push('end');
+  lines.push('local _P = nil');
+  lines.push('do');
+  lines.push(' local _g = _G');
+  lines.push(' local _k = _D("' + prBlob + '") .. _D("' + intBlob + '")');
+  lines.push(' _P = _g[_k]');
+  lines.push('end');
+  return lines.join("\n");
+}
+function obfuscate(code) {
+  const cleaned = removeComments(code);
+  const replaced = replacePrint(cleaned);
+  const renamed = renameVars(replaced);
+  const encoded = encodeStrings(renamed);
+  const header = buildLuauHeader();
+  const junk = makeJunkDoBlocks();
+  const combined = header + "\n" + junk + "\n" + encoded;
+  return combined;
+}
+function testObfuscated(original, obfuscated) {
+  const origStrings = extractStrings(original);
+  const blobs = [];
+  const re = /_D\("([^"]*)"\)/g;
+  let m = null;
+  while ((m = re.exec(obfuscated)) !== null) {
+    blobs.push(m[1]);
+  }
+  const decoded = [];
+  for (let k = 0; k < blobs.length; k++) {
+    try {
+      decoded.push(rot47(base91Decode(blobs[k])));
+    } catch (e) {
+      return false;
+    }
+  }
+  for (let a = 0; a < origStrings.length; a++) {
+    const s = origStrings[a];
+    if (s.length <= 1) {
+      continue;
+    }
+    if (decoded.indexOf(s) < 0) {
+      return false;
+    }
+    if (obfuscated.indexOf('"' + s + '"') >= 0) {
+      return false;
+    }
+    if (obfuscated.indexOf("'" + s + "'") >= 0) {
+      return false;
+    }
+  }
+  if (obfuscated.indexOf("do") < 0) {
+    return false;
+  }
+  if (obfuscated.indexOf("_D") < 0) {
+    return false;
+  }
+  if (obfuscated.indexOf("_P") < 0) {
+    return false;
+  }
+  const uncList = ["getgenv", "getrenv", "hookfunction", "getgc", "writefile", "readfile", "request", "setclipboard", "gethui", "checkcaller", "clonefunction", "loadstring", "getconnections"];
+  for (let u = 0; u < uncList.length; u++) {
+    if (original.indexOf(uncList[u]) >= 0) {
+      if (obfuscated.indexOf(uncList[u]) < 0) {
+        return false;
+      }
+    }
+  }
+  return true;
+}
 document.addEventListener("DOMContentLoaded", function () {
+  const hamburger = document.getElementById("hamburger");
+  const sidebar = document.getElementById("sidebar");
+  const navItems = document.querySelectorAll(".nav-item");
+  const panels = document.querySelectorAll(".tab-panel");
+  const inputCode = document.getElementById("inputCode");
+  const outputCode = document.getElementById("outputCode");
+  const protectBtn = document.getElementById("protectBtn");
+  const clearBtn = document.getElementById("clearBtn");
+  const copyBtn = document.getElementById("copyBtn");
+  const sidebarOverlay = document.getElementById("sidebarOverlay");
+  function refreshIcons() {
+    if (window.lucide) {
+      lucide.createIcons();
+    }
+  }
+  function toggleSidebar() {
+    sidebar.classList.toggle("open");
+    if (sidebarOverlay) {
+      sidebarOverlay.classList.toggle("open");
+    }
+    refreshIcons();
+  }
+  if (sidebarOverlay) {
+    sidebarOverlay.addEventListener("click", toggleSidebar);
+  }
+  function showTab(tabName) {
+    document.querySelectorAll(".nav-item").forEach(function (item) {
+      item.classList.remove("active");
+    });
+    document.querySelectorAll(".tab-panel").forEach(function (panel) {
+      panel.classList.remove("active");
+    });
+    navItems.forEach(function (item) {
+      item.classList.toggle("active", item.dataset.tab === tabName);
+    });
+    panels.forEach(function (panel) {
+      panel.classList.toggle("active", panel.id === tabName);
+    });
+    sidebar.classList.remove("open");
+    if (sidebarOverlay) {
+      sidebarOverlay.classList.remove("open");
+    }
+    refreshIcons();
+  }
+  function clearAll() {
+    inputCode.value = "";
+    outputCode.textContent = "Waiting for input stream...";
+    inputCode.focus();
+  }
+  function copyOutput() {
+    const text = outputCode.textContent || "";
+    const area = document.createElement("textarea");
+    area.value = text;
+    area.setAttribute("readonly", "");
+    area.style.position = "fixed";
+    area.style.opacity = "0";
+    document.body.appendChild(area);
+    area.select();
+    document.execCommand("copy");
+    document.body.removeChild(area);
+    copyBtn.textContent = "Copied to Clipboard";
+    setTimeout(function () {
+      copyBtn.textContent = "Copy Protected Output";
+    }, 1200);
+  }
+  async function protect() {
+    const raw = inputCode.value.trim();
+    if (!raw) {
+      outputCode.textContent = "Paste Luau code first.";
+      return;
+    }
+    try {
+      outputCode.textContent = "[1/3] Persulit bentuk code...";
+      let finalResult = "";
+      let passed = false;
+      for (let attempt = 0; attempt < 3; attempt++) {
+        const candidate = obfuscate(raw);
+        outputCode.textContent = "[2/3] Tester UNC / sUNC... percobaan " + (attempt + 1);
+        const ok = testObfuscated(raw, candidate);
+        if (ok) {
+          finalResult = candidate;
+          passed = true;
+          break;
+        }
+      }
+      if (!passed) {
+        outputCode.textContent = "[2/3] Tester UNC / sUNC... FAIL, revisi otomatis, belum dikasih ke output";
+        return;
+      }
+      outputCode.textContent = "[3/3] Siap ke output\n\n" + finalResult;
+    } catch (err) {
+      outputCode.textContent = "ERROR: " + err.message;
+    }
+  }
+  if (hamburger) {
+    hamburger.addEventListener("click", toggleSidebar);
+  }
+  navItems.forEach(function (item) {
+    item.addEventListener("click", function () {
+      showTab(item.dataset.tab);
+    });
+  });
+  if (protectBtn) {
+    protectBtn.addEventListener("click", protect);
+  }
+  if (clearBtn) {
+    clearBtn.addEventListener("click", clearAll);
+  }
+  if (copyBtn) {
+    copyBtn.addEventListener("click", copyOutput);
+  }
   refreshIcons();
 });
-
-refreshIcons();
