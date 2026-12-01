@@ -83,7 +83,7 @@ function rot47(text) {
 }
 const LETTERS = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz";
 const KEYWORDS = ["and", "break", "do", "else", "elseif", "end", "false", "for", "function", "goto", "if", "in", "local", "nil", "not", "or", "repeat", "return", "then", "true", "until", "while", "print"];
-const PRESERVE_LIST = ["game", "workspace", "script", "print", "pairs", "ipairs", "tostring", "tonumber", "string", "table", "math", "os", "task", "coroutine", "pcall", "select", "unpack", "getgenv", "getrenv", "hookfunction", "getgc", "writefile", "readfile", "request", "setclipboard", "gethui", "checkcaller", "clonefunction", "loadstring", "getconnections", "Instance", "Vector3", "CFrame", "Enum", "Color3", "UDim2", "BrickColor", "typeof", "warn", "error", "assert", "require", "getfenv", "setfenv", "next", "rawget", "rawset", "rawequal", "setmetatable", "getmetatable", "xpcall", "_G", "_ENV", "_VERSION", "identifyexecutor", "getexecutorname", "syn", "fluxus", "Delta", "KRNL"];
+const PRESERVE_LIST = ["game", "workspace", "script", "print", "pairs", "ipairs", "tostring", "tonumber", "string", "table", "math", "os", "task", "coroutine", "pcall", "select", "unpack", "getgenv", "getrenv", "hookfunction", "getgc", "writefile", "readfile", "request", "setclipboard", "gethui", "checkcaller", "clonefunction", "loadstring", "getconnections", "Instance", "Vector3", "CFrame", "Enum", "Color3", "UDim2", "BrickColor", "typeof", "warn", "error", "assert", "require", "getfenv", "setfenv", "next", "rawget", "rawset", "rawequal", "setmetatable", "getmetatable", "xpcall", "_G", "_ENV", "_VERSION", "identifyexecutor", "getexecutorname", "syn", "fluxus", "Delta", "KRNL", "getreg", "filtergc", "isexecutorclosure", "gethiddenui", "get_hidden_ui", "Drawing", "getgenv", "getrenv"];
 const PRESERVE_MAP = {};
 for (let pi = 0; pi < PRESERVE_LIST.length; pi++) {
   PRESERVE_MAP[PRESERVE_LIST[pi]] = true;
@@ -746,7 +746,7 @@ function buildExecutorCheck(names, used) {
   lines.push('if not ' + ex + ' then return end');
   return lines.join("\n");
 }
-function buildGsubWrapper(inner, names, used) {
+function buildGsubWrapper(header, rest, names, used) {
   const matchVar = randomTwo(used);
   const c1 = randomTwo(used);
   const c2 = randomTwo(used);
@@ -757,13 +757,14 @@ function buildGsubWrapper(inner, names, used) {
   const blob2 = base91Encode(rot47("lord-protect v1"));
   const lines = [];
   lines.push('([[protection by lord-protect v1]]):gsub(".+", function(' + matchVar + ')');
+  lines.push(header);
   lines.push(' local ' + c1 + ' = nil');
   lines.push(' local ' + c2 + ' = nil');
   lines.push(' do local ' + j1 + ' = ' + names.decode + '("' + blob1 + '") ' + c1 + ' = ' + j1 + ' end');
   lines.push(' do local ' + j2 + ' = ' + names.decode + '("' + blob2 + '") ' + c2 + ' = ' + j2 + ' end');
   lines.push(' local ' + expVar + ' = ' + c1 + ' .. ' + c2);
   lines.push(' if ' + matchVar + ' ~= ' + expVar + ' then return ' + matchVar + ' end');
-  lines.push(inner);
+  lines.push(rest);
   lines.push(' return ' + matchVar);
   lines.push('end)');
   return lines.join("\n");
@@ -926,10 +927,130 @@ function obfuscate(code) {
   const antiTamper = buildAntiTamper(names, used) + "\n" + buildAntiTamper(names, used) + "\n" + buildAntiTamper(names, used);
   const antiDumper = buildAntiDumper(names, used) + "\n" + buildAntiDumper(names, used);
   const executorCheck = buildExecutorCheck(names, used);
-  const inner = header + "\n" + decoy + "\n" + longJunk + "\n" + antiTamper + "\n" + antiDumper + "\n" + executorCheck + "\n" + cff;
-  const gsubWrapped = buildGsubWrapper(inner, names, used);
+  const rest = decoy + "\n" + longJunk + "\n" + antiTamper + "\n" + antiDumper + "\n" + executorCheck + "\n" + cff;
+  const gsubWrapped = buildGsubWrapper(header, rest, names, used);
   const oneLine = minifyToOneLine(gsubWrapped);
   return { code: oneLine, names: names };
+}
+function stripStringsForTest(code) {
+  let out = "";
+  let i = 0;
+  while (i < code.length) {
+    if (code[i] === String.fromCharCode(34) || code[i] === String.fromCharCode(39)) {
+      const q = code[i];
+      out = out + q + q;
+      i = i + 1;
+      while (i < code.length) {
+        if (code[i] === String.fromCharCode(92) && i + 1 < code.length) {
+          i = i + 2;
+          continue;
+        }
+        if (code[i] === q) {
+          i = i + 1;
+          break;
+        }
+        i = i + 1;
+      }
+    } else if (code[i] === "[" && code[i + 1] === "[") {
+      const j = code.indexOf("]]", i + 2);
+      if (j < 0) {
+        out = out + " [[]] ";
+        break;
+      }
+      out = out + " [[]] ";
+      i = j + 2;
+    } else {
+      out = out + code[i];
+      i = i + 1;
+    }
+  }
+  return out;
+}
+function testExecution(code, names) {
+  const stripped = stripStringsForTest(code);
+  let paren = 0;
+  let bracket = 0;
+  let brace = 0;
+  for (let i = 0; i < stripped.length; i++) {
+    const ch = stripped[i];
+    if (ch === "(") paren = paren + 1;
+    if (ch === ")") paren = paren - 1;
+    if (ch === "[") bracket = bracket + 1;
+    if (ch === "]") bracket = bracket - 1;
+    if (ch === "{") brace = brace + 1;
+    if (ch === "}") brace = brace - 1;
+    if (paren < 0 || bracket < 0 || brace < 0) return false;
+  }
+  if (paren !== 0 || bracket !== 0 || brace !== 0) return false;
+  const allowed = {};
+  const allowedList = ["print", "pcall", "xpcall", "select", "tostring", "tonumber", "type", "typeof", "ipairs", "pairs", "next", "rawget", "rawset", "rawequal", "setmetatable", "getmetatable", "error", "warn", "assert", "require", "loadstring", "load", "string", "table", "math", "os", "task", "coroutine", "game", "workspace", "script", "Instance", "Vector3", "CFrame", "Enum", "Color3", "UDim2", "BrickColor", "getgenv", "getrenv", "getreg", "getgc", "filtergc", "gethui", "get_hidden_ui", "gethiddenui", "identifyexecutor", "getexecutorname", "checkcaller", "hookfunction", "clonefunction", "isexecutorclosure", "writefile", "readfile", "request", "setclipboard", "getconnections", "getfenv", "setfenv", "debug", "syn", "fluxus", "Drawing", "_G", "_ENV", "_VERSION", "gethui", "getgenv"];
+  for (let a = 0; a < allowedList.length; a++) {
+    allowed[allowedList[a]] = true;
+  }
+  const declared = {};
+  declared[names.decode] = false;
+  declared[names.b91c] = false;
+  declared[names.b91m] = false;
+  declared[names.b91d] = false;
+  declared[names.r47] = false;
+  declared[names.print] = false;
+  const tokenRe = /[A-Za-z_][A-Za-z0-9_]*/g;
+  const tokens = [];
+  let tm = null;
+  while ((tm = tokenRe.exec(stripped)) !== null) {
+    tokens.push({ text: tm[0], index: tm.index });
+  }
+  for (let ti = 0; ti < tokens.length; ti++) {
+    const tok = tokens[ti].text;
+    const idx = tokens[ti].index;
+    const prevChar = idx > 0 ? stripped[idx - 1] : "";
+    const nextChar = idx + tok.length < stripped.length ? stripped[idx + tok.length] : "";
+    const prevTok = ti > 0 ? tokens[ti - 1].text : "";
+    if (tok === "local") {
+      const nextTok = ti + 1 < tokens.length ? tokens[ti + 1].text : "";
+      if (nextTok === "function") {
+        const fnTok = ti + 2 < tokens.length ? tokens[ti + 2].text : "";
+        if (fnTok && KEYWORDS.indexOf(fnTok) < 0) {
+          declared[fnTok] = true;
+        }
+      } else if (nextTok && KEYWORDS.indexOf(nextTok) < 0) {
+        let k = ti + 1;
+        while (k < tokens.length) {
+          const nt = tokens[k].text;
+          if (KEYWORDS.indexOf(nt) >= 0 && nt !== "function") {
+            break;
+          }
+          if (nt === "function") {
+            break;
+          }
+          declared[nt] = true;
+          const afterIdx = tokens[k].index + nt.length;
+          let p = afterIdx;
+          while (p < stripped.length && (stripped[p] === " " || stripped[p] === ";")) p = p + 1;
+          if (p < stripped.length && stripped[p] === ",") {
+            k = k + 1;
+            continue;
+          }
+          break;
+        }
+      }
+      continue;
+    }
+    if (KEYWORDS.indexOf(tok) >= 0) continue;
+    if (prevChar === "." || prevChar === ":") continue;
+    if (nextChar === "(" || nextChar === ":") {
+      if (declared[tok]) continue;
+      if (allowed[tok]) continue;
+      return false;
+    }
+    if (prevTok === "function" || prevTok === "local") continue;
+  }
+  for (const k in declared) {
+    if (!declared[k]) {
+      return false;
+    }
+  }
+  return true;
 }
 function testObfuscated(original, code, names) {
   if (code.indexOf("([[protection") !== 0) return false;
@@ -997,6 +1118,7 @@ function testObfuscated(original, code, names) {
       }
     }
   }
+  if (!testExecution(code, names)) return false;
   return true;
 }
 function sleep(ms) {
@@ -1153,9 +1275,16 @@ document.addEventListener("DOMContentLoaded", function () {
           passed = true;
           break;
         }
+        if (attempt >= 200) {
+          setText(outputCode, "this obfuscator bug pls try again");
+          if (origBytes) setText(origBytes, String(raw.length));
+          if (protBytes) setText(protBytes, "0");
+          if (growPct) setText(growPct, "0%");
+          return;
+        }
       }
       if (!passed) {
-        setText(outputCode, "[2/3] Tester UNC / sUNC... FAIL");
+        setText(outputCode, "this obfuscator bug pls try again");
         return;
       }
       setText(outputCode, finalResult);
@@ -1166,7 +1295,7 @@ document.addEventListener("DOMContentLoaded", function () {
         setText(growPct, String(pct) + "%");
       }
     } catch (err) {
-      setText(outputCode, "ERROR: " + err.message);
+      setText(outputCode, "this obfuscator bug pls try again");
     } finally {
       if (protectBtn) {
         protectBtn.disabled = false;
