@@ -83,7 +83,7 @@ function rot47(text) {
 }
 const LETTERS = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz";
 const KEYWORDS = ["and", "break", "do", "else", "elseif", "end", "false", "for", "function", "goto", "if", "in", "local", "nil", "not", "or", "repeat", "return", "then", "true", "until", "while", "print"];
-const PRESERVE_LIST = ["game", "workspace", "script", "print", "pairs", "ipairs", "tostring", "tonumber", "string", "table", "math", "os", "task", "coroutine", "pcall", "select", "unpack", "getgenv", "getrenv", "hookfunction", "getgc", "writefile", "readfile", "request", "setclipboard", "gethui", "checkcaller", "clonefunction", "loadstring", "getconnections", "Instance", "Vector3", "CFrame", "Enum", "Color3", "UDim2", "BrickColor", "typeof", "warn", "error", "assert", "require", "getfenv", "setfenv", "next", "rawget", "rawset", "rawequal", "setmetatable", "getmetatable", "xpcall", "_G", "_ENV", "_VERSION"];
+const PRESERVE_LIST = ["game", "workspace", "script", "print", "pairs", "ipairs", "tostring", "tonumber", "string", "table", "math", "os", "task", "coroutine", "pcall", "select", "unpack", "getgenv", "getrenv", "hookfunction", "getgc", "writefile", "readfile", "request", "setclipboard", "gethui", "checkcaller", "clonefunction", "loadstring", "getconnections", "Instance", "Vector3", "CFrame", "Enum", "Color3", "UDim2", "BrickColor", "typeof", "warn", "error", "assert", "require", "getfenv", "setfenv", "next", "rawget", "rawset", "rawequal", "setmetatable", "getmetatable", "xpcall", "_G", "_ENV", "_VERSION", "identifyexecutor", "getexecutorname", "syn", "fluxus", "Delta", "KRNL"];
 const PRESERVE_MAP = {};
 for (let pi = 0; pi < PRESERVE_LIST.length; pi++) {
   PRESERVE_MAP[PRESERVE_LIST[pi]] = true;
@@ -375,17 +375,12 @@ function beautifyCode(code) {
   return out.join("\n");
 }
 function minifyToOneLine(code) {
-  const lines = code.split("\n");
-  const parts = [];
-  for (let i = 0; i < lines.length; i++) {
-    const t = lines[i].trim();
-    if (t === "") continue;
-    if (t.startsWith("--")) continue;
-    parts.push(t);
+  let out = code.replace(/\r\n/g, ";").replace(/\n/g, ";").replace(/\r/g, ";");
+  out = out.trim();
+  if (out.length > 0 && out.charAt(out.length - 1) !== ";") {
+    out = out + ";";
   }
-  let one = parts.join("; ");
-  if (one.length > 0 && !one.endsWith(";")) one = one + ";";
-  return one;
+  return out;
 }
 function replacePrint(code, printName) {
   const out = [];
@@ -532,6 +527,37 @@ function makeJunkDoBlocks(decodeName, used) {
   }
   return out;
 }
+function makeDecoyFunctions(decodeName, used) {
+  let out = "";
+  for (let k = 0; k < 5; k++) {
+    const fn = randomTwo(used);
+    const pp = randomTwo(used);
+    const bb = randomTwo(used);
+    const cc = randomTwo(used);
+    const dd = randomTwo(used);
+    const s1 = makePadString(60 + Math.floor(Math.random() * 60));
+    const s2 = makePadString(60 + Math.floor(Math.random() * 60));
+    const s3 = makePadString(60 + Math.floor(Math.random() * 60));
+    const b1 = base91Encode(rot47(s1));
+    const b2 = base91Encode(rot47(s2));
+    const b3 = base91Encode(rot47(s3));
+    out = out + "local function " + fn + "(" + pp + ") local " + bb + " = " + decodeName + "(\"" + b1 + "\") local " + cc + " = " + decodeName + "(\"" + b2 + "\") local " + dd + " = " + decodeName + "(\"" + b3 + "\") if " + bb + " == " + cc + " then return " + dd + " end return " + bb + " .. " + cc + " end\n";
+  }
+  return out;
+}
+function makeLongJunk(decodeName, used) {
+  let out = "";
+  for (let k = 0; k < 10; k++) {
+    const j1 = randomTwo(used);
+    const j2 = randomTwo(used);
+    const s1 = makePadString(150 + Math.floor(Math.random() * 100));
+    const s2 = makePadString(150 + Math.floor(Math.random() * 100));
+    const b1 = base91Encode(rot47(s1));
+    const b2 = base91Encode(rot47(s2));
+    out = out + "do local " + j1 + " = " + decodeName + "(\"" + b1 + "\") local " + j2 + " = " + decodeName + "(\"" + b2 + "\") " + j1 + " = " + j1 + " .. " + j2 + " end\n";
+  }
+  return out;
+}
 function buildLuauHeader(names, used) {
   const prBlob = base91Encode(rot47("pr"));
   const intBlob = base91Encode(rot47("int"));
@@ -665,6 +691,61 @@ function buildAntiDumper(names, used) {
   lines.push('end');
   return lines.join("\n");
 }
+function buildExecutorCheck(names, used) {
+  const ex = randomTwo(used);
+  const ok = randomTwo(used);
+  const run = randomTwo(used);
+  const pl = randomTwo(used);
+  const cg = randomTwo(used);
+  const hs = randomTwo(used);
+  const lt = randomTwo(used);
+  const cnt = randomTwo(used);
+  const isSt = randomTwo(used);
+  const hv = randomTwo(used);
+  const gv = randomTwo(used);
+  const playersBlob = base91Encode(rot47("Players"));
+  const coreGuiBlob = base91Encode(rot47("CoreGui"));
+  const runBlob = base91Encode(rot47("RunService"));
+  const httpBlob = base91Encode(rot47("HttpService"));
+  const lightingBlob = base91Encode(rot47("Lighting"));
+  const isStudioBlob = base91Encode(rot47("IsStudio"));
+  const lines = [];
+  lines.push('local ' + ex + ' = false');
+  lines.push('do');
+  lines.push(' local ' + ok + ' = pcall(function()');
+  lines.push('  local ' + run + ' = game:GetService(' + names.decode + '("' + runBlob + '"))');
+  lines.push('  local ' + pl + ' = game:GetService(' + names.decode + '("' + playersBlob + '"))');
+  lines.push('  local ' + cg + ' = game:GetService(' + names.decode + '("' + coreGuiBlob + '"))');
+  lines.push('  local ' + hs + ' = game:GetService(' + names.decode + '("' + httpBlob + '"))');
+  lines.push('  local ' + lt + ' = game:GetService(' + names.decode + '("' + lightingBlob + '"))');
+  lines.push('  if not ' + run + ' or not ' + pl + ' or not ' + cg + ' or not ' + hs + ' or not ' + lt + ' then return end');
+  lines.push('  local ' + isSt + ' = false');
+  lines.push('  if ' + run + '[' + names.decode + '("' + isStudioBlob + '")] then');
+  lines.push('   ' + isSt + ' = ' + run + '[' + names.decode + '("' + isStudioBlob + '")](' + run + ')');
+  lines.push('  end');
+  lines.push('  if ' + isSt + ' then return end');
+  lines.push('  local ' + cnt + ' = 0');
+  lines.push('  if gethui then ' + cnt + ' = ' + cnt + ' + 1 end');
+  lines.push('  if getgenv then ' + cnt + ' = ' + cnt + ' + 1 end');
+  lines.push('  if identifyexecutor then ' + cnt + ' = ' + cnt + ' + 1 end');
+  lines.push('  if checkcaller then ' + cnt + ' = ' + cnt + ' + 1 end');
+  lines.push('  if hookfunction then ' + cnt + ' = ' + cnt + ' + 1 end');
+  lines.push('  if ' + cnt + ' < 2 then return end');
+  lines.push('  if gethui then');
+  lines.push('   local ' + hv + ' = pcall(gethui)');
+  lines.push('   if not ' + hv + ' then return end');
+  lines.push('  end');
+  lines.push('  if getgenv then');
+  lines.push('   local ' + gv + ' = pcall(getgenv)');
+  lines.push('   if not ' + gv + ' then return end');
+  lines.push('  end');
+  lines.push('  ' + ex + ' = true');
+  lines.push(' end)');
+  lines.push(' if not ' + ok + ' then ' + ex + ' = false end');
+  lines.push('end');
+  lines.push('if not ' + ex + ' then return end');
+  return lines.join("\n");
+}
 function buildGsubWrapper(inner, names, used) {
   const matchVar = randomTwo(used);
   const c1 = randomTwo(used);
@@ -772,7 +853,6 @@ function applyCFF(body, names, used) {
     ids.push(randomId());
   }
   const exitId = randomId();
-  const deadId = randomId();
   const firstId = ids.length > 0 ? ids[0] : exitId;
   const opaqueVal = 3 + Math.floor(Math.random() * 20);
   const lines = [];
@@ -788,7 +868,13 @@ function applyCFF(body, names, used) {
     entries.push({ id: ids[i], block: rewritten[i], nextId: nextId });
   }
   entries.push({ id: exitId, block: 'break', nextId: null, isExit: true });
-  entries.push({ id: deadId, block: opaqueName + ' = ' + opaqueName + ' + 1\n ' + stateName + ' = ' + firstId, nextId: null, isDead: true });
+  for (let d = 0; d < 8; d++) {
+    const deadId = randomId();
+    const junkVar = randomTwo(used);
+    const pad = makePadString(40 + Math.floor(Math.random() * 40));
+    const blob = base91Encode(rot47(pad));
+    entries.push({ id: deadId, block: 'local ' + junkVar + ' = ' + names.decode + '("' + blob + '") ' + opaqueName + ' = ' + opaqueName + ' + 1\n ' + stateName + ' = ' + firstId, nextId: null, isDead: true });
+  }
   for (let s = entries.length - 1; s > 0; s--) {
     const j = Math.floor(Math.random() * (s + 1));
     const tmp = entries[s];
@@ -832,18 +918,26 @@ function obfuscate(code) {
   const renamed = renameVars(replaced, used);
   const encoded = encodeStrings(renamed, names.decode);
   const header = buildLuauHeader(names, used);
+  const decoy = makeDecoyFunctions(names.decode, used);
+  const longJunk = makeLongJunk(names.decode, used);
   const junk = makeJunkDoBlocks(names.decode, used);
   const body = junk + "\n" + encoded;
   const cff = applyCFF(body, names, used);
-  const antiTamper = buildAntiTamper(names, used);
-  const antiDumper = buildAntiDumper(names, used);
-  const inner = antiTamper + "\n" + antiDumper + "\n" + cff;
+  const antiTamper = buildAntiTamper(names, used) + "\n" + buildAntiTamper(names, used) + "\n" + buildAntiTamper(names, used);
+  const antiDumper = buildAntiDumper(names, used) + "\n" + buildAntiDumper(names, used);
+  const executorCheck = buildExecutorCheck(names, used);
+  const inner = header + "\n" + decoy + "\n" + longJunk + "\n" + antiTamper + "\n" + antiDumper + "\n" + executorCheck + "\n" + cff;
   const gsubWrapped = buildGsubWrapper(inner, names, used);
-  const full = header + "\n" + gsubWrapped;
-  const oneLine = minifyToOneLine(full);
+  const oneLine = minifyToOneLine(gsubWrapped);
   return { code: oneLine, names: names };
 }
 function testObfuscated(original, code, names) {
+  if (code.indexOf("([[protection") !== 0) return false;
+  if (code.indexOf("\n") >= 0) return false;
+  if (code.indexOf("\r") >= 0) return false;
+  if (code.indexOf(";") < 0) return false;
+  if (code.length < 4000) return false;
+  if (code.length < original.length * 2) return false;
   const origStrings = extractStrings(original);
   const decodeName = names.decode;
   const re = new RegExp(decodeName + '\\("([^"]*)"\\)', 'g');
@@ -877,10 +971,16 @@ function testObfuscated(original, code, names) {
   if (code.indexOf(decodeName) < 0) return false;
   if (code.indexOf(names.print) < 0) return false;
   if (code.indexOf("getgenv") < 0) return false;
-  if (code.indexOf("\n") >= 0) return false;
-  if (code.indexOf(";") < 0) return false;
+  if (code.indexOf("game:GetService") < 0) return false;
+  if (code.indexOf("gethui") < 0) return false;
+  if (code.indexOf("identifyexecutor") < 0) return false;
+  if (code.indexOf("checkcaller") < 0) return false;
   if (decoded.indexOf("protection by ") < 0) return false;
   if (decoded.indexOf("lord-protect v1") < 0) return false;
+  if (decoded.indexOf("Players") < 0) return false;
+  if (decoded.indexOf("CoreGui") < 0) return false;
+  if (decoded.indexOf("RunService") < 0) return false;
+  if (decoded.indexOf("IsStudio") < 0) return false;
   let stripped = code.replace(/"[^"]*"/g, '""');
   stripped = stripped.replace(/'[^']*'/g, "''");
   stripped = stripped.replace(/__[A-Za-z0-9_]+/g, "");
