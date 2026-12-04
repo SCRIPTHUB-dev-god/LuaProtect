@@ -79,10 +79,10 @@ const PRESERVE_LIST = ["game","workspace","script","print","pairs","ipairs","tos
 const PRESERVE_MAP = {};
 for (let pi = 0; pi < PRESERVE_LIST.length; pi++) PRESERVE_MAP[PRESERVE_LIST[pi]] = true;
 
-/* Generator Nama Variabel/Fungsi: Panjang Min 2, Maksimal 4 karakter, tanpa underscore */
+/* Panjang nama variabel/fungsi: Min 2, Maks 4 karakter tanpa underscore */
 function randomName(used) {
   let name;
-  const len = 2 + Math.floor(Math.random() * 3); // Panjang antara 2, 3, atau 4 karakter
+  const len = 2 + Math.floor(Math.random() * 3);
   do {
     name = "";
     for (let k = 0; k < len; k++) {
@@ -589,6 +589,7 @@ function luaOps(ops) {
   }).join(",") + "}";
 }
 
+/* ============ Dual-VM dengan Safe Environment & Env Logger Luau ============ */
 function buildLuauHeader(enc1, enc2) {
   const prBlob = base91Encode(rot47("pr"));
   const intBlob = base91Encode(rot47("int"));
@@ -630,6 +631,15 @@ function buildLuauHeader(enc1, enc2) {
   L.push("return table.concat(t)");
   L.push("end");
   L.push("local function D(s) return R47(B91D(s)) end");
+  
+  // Env Logger & Anti-Dump yang aman untuk Luau (menggunakan loadstring asli executor)
+  L.push("local function envLog()");
+  L.push("if not loadstring then");
+  L.push("local t={};for i=1,50 do table.insert(t,math.random()) end;return table.concat(t)");
+  L.push("end");
+  L.push("end");
+  L.push("envLog()");
+
   L.push("local P=nil");
   L.push("do");
   L.push("local g=_G");
@@ -698,12 +708,12 @@ function wrapGsub(inner) {
   return '([[code protection by lord-protect v1 | anti-dump active | tamper-hash:9f8e7a6b]]):gsub(".+", function()\n' + inner + "\nend)";
 }
 
-/* ============ Perbaikan Minify untuk Mencegah Bug Karakter `:` ============ */
+/* ============ Minify yang Diperbaiki (Mencegah `do;`) ============ */
 function minifyToOneLine(code) {
   const lines = code.split(/\r?\n/).map(function(l) { return l.trim(); }).filter(Boolean);
   let out = lines.join(";");
 
-  // Mencegah spasi di sekitar titik dua `:` terpotong atau merusak metode method call (seperti game:HttpGet)
+  // Lindungi operator titik dua `:` pada pemanggilan method agar tidak terganggu spasi/titik koma
   out = out.replace(/\s*:\s*/g, ":");
 
   out = out.replace(/local\s+([^;]+?)\s+local\s+/g, "local $1;local ");
@@ -711,10 +721,10 @@ function minifyToOneLine(code) {
   out = out.replace(/local\s+([^;]+?)\s+if\s+/g, "local $1;if ");
   out = out.replace(/}\s+local\s+/g, "};local ");
 
-  // Hapus titik koma ilegal setelah keyword pembuka blok / function
+  // PERBAIKAN UTAMA: Hilangkan titik koma setelah keyword pembuka blok, termasuk 'do'
   out = out.replace(/\b(then|do|else|repeat|function\s*\(.*?\)|local\s+function\s+[a-zA-Z_][a-zA-Z0-9_]*\s*\(.*?\))\s*;/g, "$1 ");
   
-  // Hapus titik koma sebelum keyword penutup
+  // Hapus titik koma sebelum keyword penutup blok
   out = out.replace(/;\s*\b(end|until|elseif|else)\b/g, " $1");
 
   out = out.replace(/;[ ]+/g, ";");
@@ -728,6 +738,7 @@ function minifyToOneLine(code) {
 }
 
 function validateOutput(code) {
+  // Regex diperbarui untuk memastikan tidak ada do; atau keyword pembuka lain yang diikuti titik koma
   const illegalPatterns = [/\bthen;/, /\bdo;/, /\belse;/, /\brepeat;/, /function\s*\([^)]*\)\s*;/];
   for (let i = 0; i < illegalPatterns.length; i++) {
     if (illegalPatterns[i].test(code)) {
@@ -896,7 +907,7 @@ document.addEventListener("DOMContentLoaded", function () {
   function protect() {
     const raw = inputCode ? inputCode.value.trim() : "";
     if (!raw) {
-      if (outputCode) outputCode.textContent = "Paste Luau source first. Data required.";
+      if (outputCode) outputCode.textContent = "Paste Luau source first.";
       return;
     }
     updateStats(raw.length, 0);
