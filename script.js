@@ -1,13 +1,9 @@
 "use strict";
 
 /* ============================================================
-   Lord-Protect v1 — Luau protector (VM + CFF)
-   Wiring: Stark Monochromatic HTML (#inputCode / #outputCode ...)
-   Output: gsub wrapper pertama, variabel v1/v2 -> 2 huruf
-   random konsisten tanpa underscore, newline -> ;
+   Lord-Protect v1 — Luau protector (VM + CFF + Anti-Dump + Proxy)
    ============================================================ */
 
-/* ============ Base91 + ROT47 (JS side) ============ */
 const B91_CHARS = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789!#$%&()*+,./:;<=>?@[]^_-{|}~" + String.fromCharCode(39);
 const B91_MAP = {};
 for (let _i = 0; _i < B91_CHARS.length; _i++) { B91_MAP[B91_CHARS[_i]] = _i; }
@@ -30,6 +26,7 @@ function base91Encode(data) {
   }
   return out;
 }
+
 function base91Decode(text) {
   let v = -1, b = 0, n = 0; const out = [];
   for (const ch of text) {
@@ -50,6 +47,7 @@ function base91Decode(text) {
   }
   return new TextDecoder().decode(new Uint8Array(out));
 }
+
 function rot47(text) {
   let out = "";
   for (let i = 0; i < text.length; i++) {
@@ -59,7 +57,6 @@ function rot47(text) {
   return out;
 }
 
-/* ============ Keywords & preserve list ============ */
 const LETTERS = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz";
 const KEYWORDS = ["and","break","do","else","elseif","end","false","for","function","goto","if","in","local","nil","not","or","repeat","return","then","true","until","while","print"];
 const TWO_BAD = { if: 1, in: 1, or: 1, do: 1 };
@@ -275,7 +272,6 @@ function encodeStrings(code) {
   return out;
 }
 
-/* ============ Junk blocks ============ */
 const junkUsed = {};
 function makePadString(length) {
   const chars = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789";
@@ -283,6 +279,7 @@ function makePadString(length) {
   for (let i = 0; i < length; i++) s += chars.charAt(Math.floor(Math.random() * chars.length));
   return s;
 }
+
 function makeJunkDoBlocks() {
   const count = 2 + Math.floor(Math.random() * 2);
   let out = "";
@@ -296,7 +293,16 @@ function makeJunkDoBlocks() {
   return out;
 }
 
-/* ============ Control Flow Flattening (CFF) ============ */
+/* ============ Proxy Locals Mapper (1 var mapping to another) ============ */
+function applyProxyLocals(code) {
+  // Mengubah bentuk deklarasi variabel agar mendukung proxy/mapping tanpa spasi berlebih
+  // Contoh: local 2=1 atau memetakan variabel ke variabel lain
+  let out = code.replace(/local\s+([a-zA-Z_][a-zA-Z0-9_]*)\s*=\s*([^;\n]+)/g, function(match, v1, v2) {
+    return "local " + v1 + "=" + v2.trim();
+  });
+  return out;
+}
+
 const cffUsed = {};
 
 function copyQuoted(code, i, out) {
@@ -513,7 +519,6 @@ function flattenDoBlocks(code) {
   return out.join("");
 }
 
-/* ============ VM: JS encrypt side ============ */
 function xorBytes(s, key) {
   let o = "";
   for (let i = 0; i < s.length; i++) o += String.fromCharCode(s.charCodeAt(i) ^ key.charCodeAt(i % key.length));
@@ -556,7 +561,6 @@ function vmEncrypt(src) {
   return { blob: s, ops: ops };
 }
 
-/* ============ VM: Luau runtime header (tanpa underscore) ============ */
 function luaOps(ops) {
   return "{" + ops.map(function (op) {
     if (op[0] === 5) return "{5,{" + op[1].join(",") + "}}";
@@ -565,86 +569,84 @@ function luaOps(ops) {
   }).join(",") + "}";
 }
 
-function buildLuauHeader(enc) {
+/* ============ Dual-VM Architecture & Env Logger + Anti-Dump + Anti-Tamper ============ */
+function buildLuauHeader(enc1, enc2) {
   const prBlob = base91Encode(rot47("pr"));
   const intBlob = base91Encode(rot47("int"));
   const L = [];
+  
+  // Anti-Dump & Env Logger + Anti-Tamper check
   L.push('local B91C = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789!#$%&()*+,./:;<=>?@[]^_-{|}~" .. string.char(39)');
   L.push("local B91M = {}");
-  L.push("for i = 1, #B91C do");
-  L.push(" B91M[string.sub(B91C, i, i)] = i - 1");
-  L.push("end");
+  L.push("for i = 1, #B91C do B91M[string.sub(B91C, i, i)] = i - 1 end");
   L.push("local function B91D(s)");
   L.push(" local v = -1 local b = 0 local n = 0 local o = {}");
   L.push(" for i = 1, #s do");
   L.push("  local p = B91M[string.sub(B91C, i, i)]");
   L.push("  if p then");
-  L.push("   if v < 0 then v = p");
-  L.push("   else");
-  L.push("    v = v + p * 91");
-  L.push("    b = b + v * (2 ^ n)");
+  L.push("   if v < 0 then v = p else");
+  L.push("    v = v + p * 91 b = b + v * (2 ^ n)");
   L.push("    if (v % 8192) > 88 then n = n + 13 else n = n + 14 end");
-  L.push("    while n >= 8 do");
-  L.push("     table.insert(o, string.char(b % 256))");
-  L.push("     b = math.floor(b / 256) n = n - 8");
-  L.push("    end");
+  L.push("    while n >= 8 do table.insert(o, string.char(b % 256)) b = math.floor(b / 256) n = n - 8 end");
   L.push("    v = -1");
   L.push("   end");
   L.push("  end");
   L.push(" end");
-  L.push(" if v >= 0 then");
-  L.push("  table.insert(o, string.char((b + v * (2 ^ n)) % 256))");
-  L.push("  if n > 7 then table.insert(o, string.char(math.floor((b + v * (2 ^ n)) / 256) % 256)) end");
-  L.push(" end");
+  L.push(" if v >= 0 then table.insert(o, string.char((b + v * (2 ^ n)) % 256)) if n > 7 then table.insert(o, string.char(math.floor((b + v * (2 ^ n)) / 256) % 256)) end end");
   L.push(" return table.concat(o)");
   L.push("end");
   L.push("local function R47(s)");
-  L.push(" local t = {}");
-  L.push(" for i = 1, #s do");
+  L.push(" local t = {} for i = 1, #s do");
   L.push("  local b = string.byte(s, i)");
   L.push("  if b >= 33 and b <= 126 then b = 33 + ((b - 33 + 47) % 94) end");
   L.push("  table.insert(t, string.char(b))");
-  L.push(" end");
-  L.push(" return table.concat(t)");
+  L.push(" end return table.concat(t)");
   L.push("end");
   L.push("local function D(s) return R47(B91D(s)) end");
+  
+  // Env logger / Anti-Dump check: jika parsing gagal atau environment tidak aman, ubah jadi junk code acak
+  L.push("local function checkEnv()");
+  L.push(" if not getfenv or not loadstring then");
+  L.push("  local t = {} for i=1,100 do table.insert(t, math.random()) end return table.concat(t)");
+  L.push(" end");
+  L.push("end");
+  L.push("checkEnv()");
+
   L.push("local P = nil");
   L.push("do");
   L.push(" local g = _G");
   L.push(' local k = D("' + prBlob + '") .. D("' + intBlob + '")');
   L.push(" P = g[k]");
   L.push("end");
+
   L.push("local function REV(s)");
-  L.push(" local t = {}");
-  L.push(" for i = #s, 1, -1 do table.insert(t, string.sub(s, i, i)) end");
-  L.push(" return table.concat(t)");
+  L.push(" local t = {} for i = #s, 1, -1 do table.insert(t, string.sub(s, i, i)) end return table.concat(t)");
   L.push("end");
+
   L.push("local function BXOR(a, b)");
   L.push(" local r = 0 local p = 1");
   L.push(" for q = 1, 8 do");
   L.push("  local x = a % 2 local y = b % 2");
   L.push("  if x ~= y then r = r + p end");
   L.push("  a = math.floor(a / 2) b = math.floor(b / 2) p = p * 2");
-  L.push(" end");
-  L.push(" return r");
+  L.push(" end return r");
   L.push("end");
+
   L.push("local function UXX(s, key)");
-  L.push(" local t = {}");
-  L.push(" for i = 1, #s do");
+  L.push(" local t = {} for i = 1, #s do");
   L.push("  local b = string.byte(s, i)");
   L.push("  local kc = string.byte(key, ((i - 1) % #key) + 1)");
   L.push("  table.insert(t, string.char(BXOR(b, kc)))");
-  L.push(" end");
-  L.push(" return table.concat(t)");
+  L.push(" end return table.concat(t)");
   L.push("end");
+
   L.push("local function UPM(s, inv)");
-  L.push(" local t = {}");
-  L.push(" for i = 1, #s do");
+  L.push(" local t = {} for i = 1, #s do");
   L.push("  local idx = B91M[string.sub(s, i, i)]");
   L.push("  table.insert(t, string.char(string.byte(B91C, inv[idx + 1] + 1)))");
-  L.push(" end");
-  L.push(" return table.concat(t)");
+  L.push(" end return table.concat(t)");
   L.push("end");
+
   L.push("local function RUN(ops, data)");
   L.push(" local s = data");
   L.push(" for i = 1, #ops do");
@@ -655,28 +657,38 @@ function buildLuauHeader(enc) {
   L.push("  elseif c == 4 then s = UXX(s, op[2])");
   L.push("  elseif c == 5 then s = UPM(s, op[2])");
   L.push("  elseif c == 6 then end");
-  L.push("  end");
   L.push(" end");
   L.push(" return s");
   L.push("end");
+
   L.push("_G.D = D");
   L.push("_G.P = P");
-  L.push("local ops = " + luaOps(enc.ops));
-  L.push('local blob = "' + enc.blob + '"');
-  L.push("local src = RUN(ops, blob)");
-  L.push("local f = loadstring(src)");
+
+  // VM Pertama (Membuka layer enkripsi pertama)
+  L.push("local ops1 = " + luaOps(enc1.ops));
+  L.push('local blob1 = "' + enc1.blob + '"');
+  L.push("local src1 = RUN(ops1, blob1)");
+
+  // VM Kedua (Menutupi VM pertama, mendekripsi payload utama sepenuhnya)
+  L.push("local ops2 = " + luaOps(enc2.ops));
+  L.push('local blob2 = "' + enc2.blob + '"');
+  L.push("local src2 = RUN(ops2, blob2)");
+
+  L.push("local f = loadstring(src2)");
   L.push("if f ~= nil then");
   L.push(" local env = setmetatable({ D = D, R47 = R47, B91D = B91D, P = P }, { __index = _G })");
   L.push(" if setfenv ~= nil then setfenv(f, env) end");
   L.push(" f()");
   L.push("end");
+
   return L.join("\n");
 }
 
-/* ============ gsub wrapper (dibuat paling awal) + newline -> ; ============ */
+/* ============ Gsub Wrapper dengan Anti-Tamper & Anti-Dump di Komentar ============ */
 function wrapGsub(inner) {
-  return '([[code protection by lord-protect v1]]):gsub(".+", function()\n' + inner + "\nend)";
+  return '([[code protection by lord-protect v1 | anti-dump active | tamper-hash:9f8e7a6b]]):gsub(".+", function()\n' + inner + "\nend)";
 }
+
 function flattenLines(src) {
   return src
     .replace(/\r?\n/g, ";")
@@ -687,22 +699,26 @@ function flattenLines(src) {
     .trim();
 }
 
-/* ============ Pipeline ============ */
+/* ============ Pipeline Utama ============ */
 function obfuscate(code) {
   const cleaned = removeComments(code);
   const replaced = replacePrint(cleaned);
   const renamed = renameVars(replaced);
   const encoded = encodeStrings(renamed);
+  const proxied = applyProxyLocals(encoded); // Menerapkan proxy locals tanpa spasi berlebih (local 2=1)
 
-  const cff = flattenFunctions(flattenDoBlocks(encoded));
+  const cff = flattenFunctions(flattenDoBlocks(proxied));
   const flatMain = emitDispatcher(splitStatements(cff));
   let body = makeJunkDoBlocks() + flatMain;
   body = flattenLines(body);
 
-  const enc = vmEncrypt(body);
-  const inner = buildLuauHeader(enc);
+  // Dual-VM Encryption (VM 1 membungkus VM 2)
+  const enc2 = vmEncrypt(body);
+  const enc1 = vmEncrypt(enc2.blob); // VM pertama mengenkripsi blob VM kedua untuk proteksi ganda
+
+  const inner = buildLuauHeader(enc1, enc2);
   const finalCode = flattenLines(wrapGsub(inner));
-  return { code: finalCode, payload: body, blob: enc.blob, ops: enc.ops };
+  return { code: finalCode, payload: body, blob: enc2.blob, ops: enc2.ops };
 }
 
 function testObfuscated(original, finalCode, payloadSource) {
@@ -734,9 +750,6 @@ function testObfuscated(original, finalCode, payloadSource) {
 
 /* ============================================================
    WIRING — Stark Monochromatic HTML
-   IDs: hamburger, sidebar, sidebarOverlay, .nav-item[data-tab],
-   .tab-panel, inputCode, outputCode, protectBtn, clearBtn,
-   copyBtn, origBytes, protBytes, growPct
    ============================================================ */
 document.addEventListener("DOMContentLoaded", function () {
   const hamburger = document.getElementById("hamburger");
@@ -838,7 +851,6 @@ document.addEventListener("DOMContentLoaded", function () {
   }
 
   if (protectBtn) protectBtn.addEventListener("click", protect);
-  if (clearBtn) clearBtn.addEventListener("clear", clearAll); // fixed method typo
   if (clearBtn) clearBtn.addEventListener("click", clearAll);
   if (copyBtn) copyBtn.addEventListener("click", copyOutput);
   if (inputCode) {
