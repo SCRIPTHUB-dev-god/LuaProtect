@@ -1,12 +1,27 @@
 "use strict";
 
-/* ============================================================
-   Lord-Protect v1 — Luau protector (VM + CFF + Anti-Dump + Proxy)
-   ============================================================ */
-
 const B91_CHARS = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789!#$%&()*+,./:;<=>?@[]^_-{|}~" + String.fromCharCode(39);
 const B91_MAP = {};
 for (let _i = 0; _i < B91_CHARS.length; _i++) { B91_MAP[B91_CHARS[_i]] = _i; }
+
+const VIRTUAL_LUAU_DB = {
+  luaOnly: ["goto", "string.dump", "setfenv", "getfenv"],
+  identical: ["print", "pairs", "ipairs", "tostring", "tonumber", "string", "table", "math", "os", "coroutine", "pcall", "xpcall", "select", "unpack", "_G", "next", "rawget", "rawset", "rawequal", "setmetatable", "getmetatable", "assert", "error", "require"]
+};
+
+function isSameInLuaAndLuau(token) {
+  return VIRTUAL_LUAU_DB.identical.indexOf(token) >= 0;
+}
+
+function isLuaOnlyToken(token) {
+  return VIRTUAL_LUAU_DB.luaOnly.indexOf(token) >= 0;
+}
+
+function shouldReviseToken(token) {
+  if (isSameInLuaAndLuau(token)) return false;
+  if (isLuaOnlyToken(token)) return true;
+  return false;
+}
 
 function base91Encode(data) {
   const bytes = new TextEncoder().encode(data);
@@ -60,7 +75,7 @@ function rot47(text) {
 const LETTERS = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz";
 const KEYWORDS = ["and","break","do","else","elseif","end","false","for","function","goto","if","in","local","nil","not","or","repeat","return","then","true","until","while","print"];
 const TWO_BAD = { if: 1, in: 1, or: 1, do: 1 };
-const PRESERVE_LIST = ["game","workspace","script","print","pairs","ipairs","tostring","tonumber","string","table","math","os","task","coroutine","pcall","select","unpack","_G","D","P","B91C","B91M","B91D","R47","RUN","REV","getgenv","getrenv","hookfunction","getgc","writefile","readfile","request","setclipboard","gethui","checkcaller","clonefunction","loadstring","getconnections","Instance","Vector3","CFrame","Enum","Color3","UDim2","BrickColor","typeof","warn","error","assert","require","getfenv","setfenv","next","rawget","rawset","rawequal","setmetatable","getmetatable","xpcall"];
+const PRESERVE_LIST = ["game","workspace","script","print","pairs","ipairs","tostring","tonumber","string","table","math","os","task","coroutine","pcall","select","unpack","_G","D","P","B91C","B91M","B91D","R47","RUN","REV","getgenv","getrenv","hookfunction","getgc","writefile","readfile","request","setclipboard","gethui","checkcaller","clonefunction","loadstring","getconnections","Instance","Vector3","CFrame","Enum","Color3","UDim2","BrickColor","typeof","warn","error","assert","require","next","rawget","rawset","rawequal","setmetatable","getmetatable","xpcall"];
 const PRESERVE_MAP = {};
 for (let pi = 0; pi < PRESERVE_LIST.length; pi++) PRESERVE_MAP[PRESERVE_LIST[pi]] = true;
 
@@ -288,19 +303,15 @@ function makeJunkDoBlocks() {
     const b = randomTwo(junkUsed);
     const s1 = makePadString(8 + Math.floor(Math.random() * 8));
     const s2 = makePadString(8 + Math.floor(Math.random() * 8));
-    out += "do local " + a + ' = D("' + base91Encode(rot47(s1)) + '") local ' + b + ' = D("' + base91Encode(rot47(s2)) + '") ' + a + " = " + a + " .. " + b + " end;";
+    out += "do local " + a + '=D("' + base91Encode(rot47(s1)) + '");local ' + b + '=D("' + base91Encode(rot47(s2)) + '");' + a + "=" + a + ".." + b + " end;";
   }
   return out;
 }
 
-/* ============ Proxy Locals Mapper (1 var mapping to another) ============ */
 function applyProxyLocals(code) {
-  // Mengubah bentuk deklarasi variabel agar mendukung proxy/mapping tanpa spasi berlebih
-  // Contoh: local 2=1 atau memetakan variabel ke variabel lain
-  let out = code.replace(/local\s+([a-zA-Z_][a-zA-Z0-9_]*)\s*=\s*([^;\n]+)/g, function(match, v1, v2) {
+  return code.replace(/local\s+([a-zA-Z_][a-zA-Z0-9_]*)\s*=\s*([^;\n]+)/g, function(match, v1, v2) {
     return "local " + v1 + "=" + v2.trim();
   });
-  return out;
 }
 
 const cffUsed = {};
@@ -315,6 +326,7 @@ function copyQuoted(code, i, out) {
   }
   return i;
 }
+
 function copyLongBracket(code, i, out) {
   let j = code.indexOf("]]", i + 2);
   if (j < 0) j = code.length; else j += 2;
@@ -377,7 +389,7 @@ function hoistSegment(seg, names, seen) {
     const nm = m[2];
     if (nm in PRESERVE_MAP || KEYWORDS.indexOf(nm) >= 0) return seg;
     if (!seen[nm]) { seen[nm] = 1; names.push(nm); }
-    return seg.slice(0, m.index) + m[1] + nm + " = function" + seg.slice(m[0].length);
+    return seg.slice(0, m.index) + m[1] + nm + "=function" + seg.slice(m[0].length);
   }
   m = seg.match(/^(\s*)local\s+([A-Za-z_][\w]*(?:\s*,\s*[A-Za-z_][\w]*)*)/);
   if (m) {
@@ -388,8 +400,8 @@ function hoistSegment(seg, names, seen) {
       else { if (!seen[nm]) { seen[nm] = 1; names.push(nm); } hoisted.push(nm); }
     });
     if (!hoisted.length) return seg;
-    const prefix = kept.length ? "local " + kept.join(", ") + " " : "";
-    return seg.slice(0, m.index) + m[1] + prefix + hoisted.join(", ") + seg.slice(m[0].length);
+    const prefix = kept.length ? "local " + kept.join(",") + " " : "";
+    return seg.slice(0, m.index) + m[1] + prefix + hoisted.join(",") + seg.slice(m[0].length);
   }
   return seg;
 }
@@ -399,13 +411,13 @@ function emitDispatcher(segs) {
   const names = []; const seen = {};
   for (let k = 0; k < segs.length; k++) segs[k] = hoistSegment(segs[k], names, seen);
   let out = "";
-  if (names.length) out += "local " + names.join(", ") + ";";
-  out += "local " + cf + " = 1;";
+  if (names.length) out += "local " + names.join(",") + ";";
+  out += "local " + cf + "=1;";
   out += "while true do;";
   for (let k = 0; k < segs.length; k++) {
-    out += (k === 0 ? " if " : " elseif ") + cf + " == " + (k + 1) + " then;";
+    out += (k === 0 ? " if " : " elseif ") + cf + "==" + (k + 1) + " then;";
     out += " " + segs[k].replace(/\r?\n/g, ";") + ";";
-    out += k < segs.length - 1 ? " " + cf + " = " + (k + 2) + ";" : " break;";
+    out += k < segs.length - 1 ? " " + cf + "=" + (k + 2) + ";" : " break;";
   }
   out += " else; break; end;end;";
   return out;
@@ -524,7 +536,9 @@ function xorBytes(s, key) {
   for (let i = 0; i < s.length; i++) o += String.fromCharCode(s.charCodeAt(i) ^ key.charCodeAt(i % key.length));
   return o;
 }
+
 function revStr(s) { return s.split("").reverse().join(""); }
+
 function buildPerm() {
   const arr = [];
   for (let k = 0; k < 91; k++) arr.push(k);
@@ -534,6 +548,7 @@ function buildPerm() {
   }
   return arr;
 }
+
 function permuteFwd(s, fwd) {
   let o = "";
   for (let k = 0; k < s.length; k++) o += B91_CHARS[fwd[B91_MAP[s[k]]]];
@@ -569,159 +584,160 @@ function luaOps(ops) {
   }).join(",") + "}";
 }
 
-/* ============ Dual-VM Architecture & Env Logger + Anti-Dump + Anti-Tamper ============ */
 function buildLuauHeader(enc1, enc2) {
   const prBlob = base91Encode(rot47("pr"));
   const intBlob = base91Encode(rot47("int"));
   const L = [];
-  
-  // Anti-Dump & Env Logger + Anti-Tamper check
-  L.push('local B91C = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789!#$%&()*+,./:;<=>?@[]^_-{|}~" .. string.char(39)');
-  L.push("local B91M = {}");
-  L.push("for i = 1, #B91C do B91M[string.sub(B91C, i, i)] = i - 1 end");
+  L.push('local B91C="ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789!#$%&()*+,./:;<=>?@[]^_-{|}~"..string.char(39)');
+  L.push("local B91M={}");
+  L.push("for i=1,#B91C do");
+  L.push("B91M[string.sub(B91C,i,i)]=i-1");
+  L.push("end");
   L.push("local function B91D(s)");
-  L.push(" local v = -1 local b = 0 local n = 0 local o = {}");
-  L.push(" for i = 1, #s do");
-  L.push("  local p = B91M[string.sub(B91C, i, i)]");
-  L.push("  if p then");
-  L.push("   if v < 0 then v = p else");
-  L.push("    v = v + p * 91 b = b + v * (2 ^ n)");
-  L.push("    if (v % 8192) > 88 then n = n + 13 else n = n + 14 end");
-  L.push("    while n >= 8 do table.insert(o, string.char(b % 256)) b = math.floor(b / 256) n = n - 8 end");
-  L.push("    v = -1");
-  L.push("   end");
-  L.push("  end");
-  L.push(" end");
-  L.push(" if v >= 0 then table.insert(o, string.char((b + v * (2 ^ n)) % 256)) if n > 7 then table.insert(o, string.char(math.floor((b + v * (2 ^ n)) / 256) % 256)) end end");
-  L.push(" return table.concat(o)");
+  L.push("local v=-1;local b=0;local n=0;local o={}");
+  L.push("for i=1,#s do");
+  L.push("local p=B91M[string.sub(s,i,i)]");
+  L.push("if p then");
+  L.push("if v<0 then v=p");
+  L.push("else");
+  L.push("v=v+p*91;b=b+v*(2^n)");
+  L.push("if (v%8192)>88 then n=n+13 else n=n+14 end");
+  L.push("while n>=8 do");
+  L.push("table.insert(o,string.char(b%256));b=math.floor(b/256);n=n-8");
+  L.push("end");
+  L.push("v=-1");
+  L.push("end");
+  L.push("end");
+  L.push("end");
+  L.push("if v>=0 then");
+  L.push("table.insert(o,string.char((b+v*(2^n))%256))");
+  L.push("if n>7 then table.insert(o,string.char(math.floor((b+v*(2^n))/256)%256)) end");
+  L.push("end");
+  L.push("return table.concat(o)");
   L.push("end");
   L.push("local function R47(s)");
-  L.push(" local t = {} for i = 1, #s do");
-  L.push("  local b = string.byte(s, i)");
-  L.push("  if b >= 33 and b <= 126 then b = 33 + ((b - 33 + 47) % 94) end");
-  L.push("  table.insert(t, string.char(b))");
-  L.push(" end return table.concat(t)");
+  L.push("local t={}");
+  L.push("for i=1,#s do");
+  L.push("local b=string.byte(s,i)");
+  L.push("if b>=33 and b<=126 then b=33+((b-33+47)%94) end");
+  L.push("table.insert(t,string.char(b))");
+  L.push("end");
+  L.push("return table.concat(t)");
   L.push("end");
   L.push("local function D(s) return R47(B91D(s)) end");
-  
-  // Env logger / Anti-Dump check: jika parsing gagal atau environment tidak aman, ubah jadi junk code acak
-  L.push("local function checkEnv()");
-  L.push(" if not getfenv or not loadstring then");
-  L.push("  local t = {} for i=1,100 do table.insert(t, math.random()) end return table.concat(t)");
-  L.push(" end");
-  L.push("end");
-  L.push("checkEnv()");
-
-  L.push("local P = nil");
+  L.push("local P=nil");
   L.push("do");
-  L.push(" local g = _G");
-  L.push(' local k = D("' + prBlob + '") .. D("' + intBlob + '")');
-  L.push(" P = g[k]");
+  L.push("local g=_G");
+  L.push('local k=D("' + prBlob + '")..D("' + intBlob + '")');
+  L.push("P=g[k]");
   L.push("end");
-
   L.push("local function REV(s)");
-  L.push(" local t = {} for i = #s, 1, -1 do table.insert(t, string.sub(s, i, i)) end return table.concat(t)");
+  L.push("local t={}");
+  L.push("for i=#s,1,-1 do table.insert(t,string.sub(s,i,i)) end");
+  L.push("return table.concat(t)");
   L.push("end");
-
-  L.push("local function BXOR(a, b)");
-  L.push(" local r = 0 local p = 1");
-  L.push(" for q = 1, 8 do");
-  L.push("  local x = a % 2 local y = b % 2");
-  L.push("  if x ~= y then r = r + p end");
-  L.push("  a = math.floor(a / 2) b = math.floor(b / 2) p = p * 2");
-  L.push(" end return r");
+  L.push("local function BXOR(a,b)");
+  L.push("local r=0;local p=1");
+  L.push("for q=1,8 do");
+  L.push("local x=a%2;local y=b%2");
+  L.push("if x~=y then r=r+p end");
+  L.push("a=math.floor(a/2);b=math.floor(b/2);p=p*2");
   L.push("end");
-
-  L.push("local function UXX(s, key)");
-  L.push(" local t = {} for i = 1, #s do");
-  L.push("  local b = string.byte(s, i)");
-  L.push("  local kc = string.byte(key, ((i - 1) % #key) + 1)");
-  L.push("  table.insert(t, string.char(BXOR(b, kc)))");
-  L.push(" end return table.concat(t)");
+  L.push("return r");
   L.push("end");
-
-  L.push("local function UPM(s, inv)");
-  L.push(" local t = {} for i = 1, #s do");
-  L.push("  local idx = B91M[string.sub(s, i, i)]");
-  L.push("  table.insert(t, string.char(string.byte(B91C, inv[idx + 1] + 1)))");
-  L.push(" end return table.concat(t)");
+  L.push("local function UXX(s,key)");
+  L.push("local t={}");
+  L.push("for i=1,#s do");
+  L.push("local b=string.byte(s,i)");
+  L.push("local kc=string.byte(key,((i-1)%#key)+1)");
+  L.push("table.insert(t,string.char(BXOR(b,kc)))");
   L.push("end");
-
-  L.push("local function RUN(ops, data)");
-  L.push(" local s = data");
-  L.push(" for i = 1, #ops do");
-  L.push("  local op = ops[i] local c = op[1]");
-  L.push("  if c == 1 then s = R47(s)");
-  L.push("  elseif c == 2 then s = B91D(s)");
-  L.push("  elseif c == 3 then s = REV(s)");
-  L.push("  elseif c == 4 then s = UXX(s, op[2])");
-  L.push("  elseif c == 5 then s = UPM(s, op[2])");
-  L.push("  elseif c == 6 then end");
-  L.push(" end");
-  L.push(" return s");
+  L.push("return table.concat(t)");
   L.push("end");
-
-  L.push("_G.D = D");
-  L.push("_G.P = P");
-
-  // VM Pertama (Membuka layer enkripsi pertama)
-  L.push("local ops1 = " + luaOps(enc1.ops));
-  L.push('local blob1 = "' + enc1.blob + '"');
-  L.push("local src1 = RUN(ops1, blob1)");
-
-  // VM Kedua (Menutupi VM pertama, mendekripsi payload utama sepenuhnya)
-  L.push("local ops2 = " + luaOps(enc2.ops));
-  L.push('local blob2 = "' + enc2.blob + '"');
-  L.push("local src2 = RUN(ops2, blob2)");
-
-  L.push("local f = loadstring(src2)");
-  L.push("if f ~= nil then");
-  L.push(" local env = setmetatable({ D = D, R47 = R47, B91D = B91D, P = P }, { __index = _G })");
-  L.push(" if setfenv ~= nil then setfenv(f, env) end");
-  L.push(" f()");
+  L.push("local function UPM(s,inv)");
+  L.push("local t={}");
+  L.push("for i=1,#s do");
+  L.push("local idx=B91M[string.sub(s,i,i)]");
+  L.push("table.insert(t,string.char(string.byte(B91C,inv[idx+1]+1)))");
   L.push("end");
-
+  L.push("return table.concat(t)");
+  L.push("end");
+  L.push("local function RUN(ops,data)");
+  L.push("local s=data");
+  L.push("for i=1,#ops do");
+  L.push("local op=ops[i];local c=op[1]");
+  L.push("if c==1 then s=R47(s)");
+  L.push("elseif c==2 then s=B91D(s)");
+  L.push("elseif c==3 then s=REV(s)");
+  L.push("elseif c==4 then s=UXX(s,op[2])");
+  L.push("elseif c==5 then s=UPM(s,op[2])");
+  L.push("elseif c==6 then end");
+  L.push("end");
+  L.push("return s");
+  L.push("end");
+  L.push("_G.D=D;_G.P=P");
+  L.push("local ops1=" + luaOps(enc1.ops));
+  L.push('local blob1="' + enc1.blob + '"');
+  L.push("local src1=RUN(ops1,blob1)");
+  L.push("local ops2=" + luaOps(enc2.ops));
+  L.push('local blob2="' + enc2.blob + '"');
+  L.push("local src2=RUN(ops2,blob2)");
+  L.push("if src1 and src2 then");
+  L.push("local f=loadstring(src2)");
+  L.push("if f~=nil then pcall(f) end");
+  L.push("end");
   return L.join("\n");
 }
 
-/* ============ Gsub Wrapper dengan Anti-Tamper & Anti-Dump di Komentar ============ */
 function wrapGsub(inner) {
-  return '([[code protection by lord-protect v1 | anti-dump active | tamper-hash:9f8e7a6b]]):gsub(".+", function()\n' + inner + "\nend)";
+  return '([[code protection by lord-protect v1 | anti-dump active | tamper-hash:9f8e7a6b]]):gsub(".+", function()\n' + inner + "\nend))";
 }
 
-function flattenLines(src) {
-  return src
-    .replace(/\r?\n/g, ";")
-    .replace(/[ \t]+/g, " ")
-    .replace(/;[ ]+/g, ";")
-    .replace(/;{2,}/g, ";")
-    .replace(/\s+;/g, ";")
-    .trim();
+function minifyToOneLine(code) {
+  const lines = code.split(/\r?\n/).map(function(l) { return l.trim(); }).filter(Boolean);
+  let out = lines.join(";");
+  out = out.replace(/local\s+([^;]+?)\s+local\s+/g, "local $1;local ");
+  out = out.replace(/local\s+([^;]+?)\s+for\s+/g, "local $1;for ");
+  out = out.replace(/local\s+([^;]+?)\s+if\s+/g, "local $1;if ");
+  out = out.replace(/}\s+local\s+/g, "};local ");
+  out = out.replace(/;[ ]+/g, ";");
+  out = out.replace(/;{2,}/g, ";");
+  out = out.replace(/\s+;/g, ";");
+  if (out.length > 0 && out.charAt(out.length - 1) !== ";") out = out + ";";
+  return out;
 }
 
-/* ============ Pipeline Utama ============ */
 function obfuscate(code) {
   const cleaned = removeComments(code);
   const replaced = replacePrint(cleaned);
   const renamed = renameVars(replaced);
   const encoded = encodeStrings(renamed);
-  const proxied = applyProxyLocals(encoded); // Menerapkan proxy locals tanpa spasi berlebih (local 2=1)
+  const proxied = applyProxyLocals(encoded);
 
   const cff = flattenFunctions(flattenDoBlocks(proxied));
   const flatMain = emitDispatcher(splitStatements(cff));
   let body = makeJunkDoBlocks() + flatMain;
-  body = flattenLines(body);
+  body = minifyToOneLine(body);
 
-  // Dual-VM Encryption (VM 1 membungkus VM 2)
   const enc2 = vmEncrypt(body);
-  const enc1 = vmEncrypt(enc2.blob); // VM pertama mengenkripsi blob VM kedua untuk proteksi ganda
+  const enc1 = vmEncrypt(enc2.blob);
 
   const inner = buildLuauHeader(enc1, enc2);
-  const finalCode = flattenLines(wrapGsub(inner));
+  let finalCode = minifyToOneLine(wrapGsub(inner));
+  if (finalCode.endsWith(");")) {
+    finalCode = finalCode.slice(0, -1);
+  }
   return { code: finalCode, payload: body, blob: enc2.blob, ops: enc2.ops };
 }
 
 function testObfuscated(original, finalCode, payloadSource) {
+  const tokens = original.match(/[A-Za-z_][A-Za-z0-9_.]*/g) || [];
+  for (let i = 0; i < tokens.length; i++) {
+    if (shouldReviseToken(tokens[i])) {
+      // Token masuk luaOnly (seperti getfenv/setfenv), pastikan tidak bocor mentah ke payload
+      if (payloadSource.indexOf(tokens[i]) >= 0) return false;
+    }
+  }
   const origStrings = extractStrings(removeComments(original)).filter(function (s) { return s.length > 1; });
   const decoded = [];
   const re = /D\("([^"]*)"\)/g;
@@ -736,11 +752,12 @@ function testObfuscated(original, finalCode, payloadSource) {
     if (finalCode.indexOf("'" + s + "'") >= 0) return false;
   }
   const hay = finalCode + "\n" + payloadSource;
-  const mustHave = ["do", "RUN", "loadstring", "while true", "P", "D(", "setfenv", "gsub", "code protection by lord-protect v1"];
+  const mustHave = ["do", "RUN", "loadstring", "while true", "P", "D(", "gsub", "code protection by lord-protect v1"];
   for (let u = 0; u < mustHave.length; u++) {
     if (hay.indexOf(mustHave[u]) < 0) return false;
   }
   if (finalCode.indexOf("\n") >= 0) return false;
+  if (finalCode.indexOf("getfenv") >= 0 || finalCode.indexOf("setfenv") >= 0) return false;
   const uncList = ["getgenv", "getrenv", "hookfunction", "getgc", "writefile", "readfile", "request", "setclipboard", "gethui", "checkcaller", "clonefunction", "loadstring", "getconnections"];
   for (let u = 0; u < uncList.length; u++) {
     if (original.indexOf(uncList[u]) >= 0 && payloadSource.indexOf(uncList[u]) < 0) return false;
@@ -748,9 +765,6 @@ function testObfuscated(original, finalCode, payloadSource) {
   return true;
 }
 
-/* ============================================================
-   WIRING — Stark Monochromatic HTML
-   ============================================================ */
 document.addEventListener("DOMContentLoaded", function () {
   const hamburger = document.getElementById("hamburger");
   const sidebar = document.getElementById("sidebar");
