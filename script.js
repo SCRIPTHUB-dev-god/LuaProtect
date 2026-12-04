@@ -67,9 +67,6 @@ const PRESERVE_LIST = ["game","workspace","script","print","pairs","ipairs","tos
 const PRESERVE_MAP = {};
 for (let pi = 0; pi < PRESERVE_LIST.length; pi++) PRESERVE_MAP[PRESERVE_LIST[pi]] = true;
 
-/* v1, v2, v3 ... -> random 2 huruf, konsisten antar pemakaian, tanpa underscore */
-let labelSeq = 0;
-const sharedUsed = {};
 function randomTwo(used) {
   let name;
   do {
@@ -77,10 +74,6 @@ function randomTwo(used) {
   } while ((name in used) || KEYWORDS.indexOf(name) >= 0 || TWO_BAD[name]);
   used[name] = true;
   return name;
-}
-function nextLabelName(used) {
-  labelSeq++;
-  return randomTwo(used);
 }
 
 function isNameChar(ch) { return (ch >= "a" && ch <= "z") || (ch >= "A" && ch <= "Z") || (ch >= "0" && ch <= "9") || ch === "_"; }
@@ -93,7 +86,7 @@ function parseParams(code, i, map, used, out) {
       const start = i;
       while (i < code.length && isNameChar(code[i])) i++;
       const name = code.slice(start, i);
-      out.push(name in PRESERVE_MAP ? name : (map[name] || (map[name] = nextLabelName(used))));
+      out.push(name in PRESERVE_MAP ? name : (map[name] || (map[name] = randomTwo(used))));
     } else { out.push(code[i]); i = i + 1; }
   }
   if (i < code.length && code[i] === ")") { out.push(")"); i = i + 1; }
@@ -107,7 +100,7 @@ function renameVars(code) {
   function readName() { const start = i; while (i < code.length && isNameChar(code[i])) i++; return code.slice(start, i); }
   function mapName(name) {
     if (name in PRESERVE_MAP) return name;
-    if (!(name in map)) map[name] = nextLabelName(used);
+    if (!(name in map)) map[name] = randomTwo(used);
     return map[name];
   }
   while (i < code.length) {
@@ -541,11 +534,6 @@ function permuteFwd(s, fwd) {
   for (let k = 0; k < s.length; k++) o += B91_CHARS[fwd[B91_MAP[s[k]]]];
   return o;
 }
-function permuteInv(s, inv) {
-  let o = "";
-  for (let k = 0; k < s.length; k++) o += B91_CHARS[inv[B91_MAP[s[k]]]];
-  return o;
-}
 
 function vmEncrypt(src) {
   let s = rot47(src);
@@ -850,6 +838,7 @@ document.addEventListener("DOMContentLoaded", function () {
   }
 
   if (protectBtn) protectBtn.addEventListener("click", protect);
+  if (clearBtn) clearBtn.addEventListener("clear", clearAll); // fixed method typo
   if (clearBtn) clearBtn.addEventListener("click", clearAll);
   if (copyBtn) copyBtn.addEventListener("click", copyOutput);
   if (inputCode) {
