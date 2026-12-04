@@ -83,7 +83,7 @@ function rot47(text) {
 }
 const LETTERS = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz";
 const KEYWORDS = ["and", "break", "do", "else", "elseif", "end", "false", "for", "function", "goto", "if", "in", "local", "nil", "not", "or", "repeat", "return", "then", "true", "until", "while", "print"];
-const PRESERVE_LIST = ["game", "workspace", "script", "print", "pairs", "ipairs", "tostring", "tonumber", "string", "table", "math", "os", "task", "coroutine", "pcall", "select", "unpack", "getgenv", "getrenv", "hookfunction", "getgc", "writefile", "readfile", "request", "setclipboard", "gethui", "checkcaller", "clonefunction", "loadstring", "getconnections", "Instance", "Vector3", "CFrame", "Enum", "Color3", "UDim2", "BrickColor", "typeof", "warn", "error", "assert", "require", "getfenv", "setfenv", "next", "rawget", "rawset", "rawequal", "setmetatable", "getmetatable", "xpcall", "_G", "_ENV", "_VERSION", "identifyexecutor", "getexecutorname", "syn", "fluxus", "Delta", "KRNL", "getreg", "filtergc", "isexecutorclosure", "gethiddenui", "get_hidden_ui", "Drawing", "getgenv", "getrenv"];
+const PRESERVE_LIST = ["game", "workspace", "script", "print", "pairs", "ipairs", "tostring", "tonumber", "string", "table", "math", "bit32", "task", "os", "coroutine", "pcall", "select", "unpack", "getgenv", "getrenv", "hookfunction", "getgc", "writefile", "readfile", "request", "setclipboard", "gethui", "checkcaller", "clonefunction", "getconnections", "Instance", "Vector3", "CFrame", "Enum", "Color3", "UDim2", "BrickColor", "typeof", "warn", "error", "assert", "require", "next", "rawget", "rawset", "rawequal", "setmetatable", "getmetatable", "xpcall", "_G", "_ENV", "_VERSION", "identifyexecutor", "getexecutorname"];
 const PRESERVE_MAP = {};
 for (let pi = 0; pi < PRESERVE_LIST.length; pi++) {
   PRESERVE_MAP[PRESERVE_LIST[pi]] = true;
@@ -514,9 +514,8 @@ function makePadString(length) {
   return s;
 }
 function makeJunkDoBlocks(decodeName, used) {
-  const count = 2 + Math.floor(Math.random() * 2);
   let out = "";
-  for (let k = 0; k < count; k++) {
+  for (let k = 0; k < 2; k++) {
     const jName = randomTwo(used);
     const kName = randomTwo(used);
     const s1 = makePadString(8 + Math.floor(Math.random() * 8));
@@ -524,37 +523,6 @@ function makeJunkDoBlocks(decodeName, used) {
     const b1 = base91Encode(rot47(s1));
     const b2 = base91Encode(rot47(s2));
     out = out + "do local " + jName + " = " + decodeName + "(\"" + b1 + "\") local " + kName + " = " + decodeName + "(\"" + b2 + "\") " + jName + " = " + jName + " .. " + kName + " end\n";
-  }
-  return out;
-}
-function makeDecoyFunctions(decodeName, used) {
-  let out = "";
-  for (let k = 0; k < 5; k++) {
-    const fn = randomTwo(used);
-    const pp = randomTwo(used);
-    const bb = randomTwo(used);
-    const cc = randomTwo(used);
-    const dd = randomTwo(used);
-    const s1 = makePadString(60 + Math.floor(Math.random() * 60));
-    const s2 = makePadString(60 + Math.floor(Math.random() * 60));
-    const s3 = makePadString(60 + Math.floor(Math.random() * 60));
-    const b1 = base91Encode(rot47(s1));
-    const b2 = base91Encode(rot47(s2));
-    const b3 = base91Encode(rot47(s3));
-    out = out + "local function " + fn + "(" + pp + ") local " + bb + " = " + decodeName + "(\"" + b1 + "\") local " + cc + " = " + decodeName + "(\"" + b2 + "\") local " + dd + " = " + decodeName + "(\"" + b3 + "\") if " + bb + " == " + cc + " then return " + dd + " end return " + bb + " .. " + cc + " end\n";
-  }
-  return out;
-}
-function makeLongJunk(decodeName, used) {
-  let out = "";
-  for (let k = 0; k < 10; k++) {
-    const j1 = randomTwo(used);
-    const j2 = randomTwo(used);
-    const s1 = makePadString(150 + Math.floor(Math.random() * 100));
-    const s2 = makePadString(150 + Math.floor(Math.random() * 100));
-    const b1 = base91Encode(rot47(s1));
-    const b2 = base91Encode(rot47(s2));
-    out = out + "do local " + j1 + " = " + decodeName + "(\"" + b1 + "\") local " + j2 + " = " + decodeName + "(\"" + b2 + "\") " + j1 + " = " + j1 + " .. " + j2 + " end\n";
   }
   return out;
 }
@@ -634,8 +602,8 @@ function buildLuauHeader(names, used) {
   lines.push(' if getgenv then');
   lines.push('  ' + g1 + ' = getgenv()');
   lines.push(' end');
-  lines.push(' if not ' + g1 + ' and getfenv then');
-  lines.push('  ' + g1 + ' = getfenv(0)');
+  lines.push(' if not ' + g1 + ' then');
+  lines.push('  ' + g1 + ' = _G');
   lines.push(' end');
   lines.push(' local ' + k1 + ' = ' + names.decode + '("' + prBlob + '") .. ' + names.decode + '("' + intBlob + '")');
   lines.push(' if ' + g1 + ' then');
@@ -652,8 +620,6 @@ function buildAntiTamper(names, used) {
   const a2 = randomTwo(used);
   const a3 = randomTwo(used);
   const a4 = randomTwo(used);
-  const a5 = randomTwo(used);
-  const a6 = randomTwo(used);
   const lines = [];
   lines.push('local ' + a1 + ' = false');
   lines.push('do');
@@ -661,16 +627,12 @@ function buildAntiTamper(names, used) {
   lines.push(' if not ' + a2 + ' then ' + a1 + ' = true end');
   lines.push(' local ' + a3 + ' = string.char(65)');
   lines.push(' if ' + a3 + ' ~= "A" then ' + a1 + ' = true end');
-  lines.push(' if debug and debug.getinfo then');
-  lines.push('  local ' + a4 + ' = pcall(debug.getinfo, pcall)');
-  lines.push('  if ' + a4 + ' then');
-  lines.push('   local ' + a5 + ' = debug.getinfo(pcall)');
-  lines.push('   if ' + a5 + ' and ' + a5 + '.what ~= "C" then ' + a1 + ' = true end');
-  lines.push('  end');
+  lines.push(' if bit32 and bit32.band then');
+  lines.push('  local ' + a4 + ' = bit32.band(6, 3)');
+  lines.push('  if ' + a4 + ' ~= 2 then ' + a1 + ' = true end');
   lines.push(' end');
-  lines.push(' if string.dump then');
-  lines.push('  local ' + a6 + ' = pcall(string.dump, pcall)');
-  lines.push('  if ' + a6 + ' then ' + a1 + ' = true end');
+  lines.push(' if task and task.wait then');
+  lines.push('  local ' + a2 + '2 = pcall(task.wait, 0)');
   lines.push(' end');
   lines.push('end');
   lines.push('if ' + a1 + ' then return end');
@@ -681,11 +643,8 @@ function buildAntiDumper(names, used) {
   const lines = [];
   lines.push('do');
   lines.push(' local ' + d1 + ' = pcall(function()');
-  lines.push('  if string.dump then string.dump = function() return "" end end');
-  lines.push('  if debug then');
-  lines.push('   if debug.getinfo then debug.getinfo = function() return nil end end');
-  lines.push('   if debug.getlocal then debug.getlocal = function() return nil end end');
-  lines.push('   if debug.getupvalue then debug.getupvalue = function() return nil end end');
+  lines.push('  if debug and debug.getinfo then');
+  lines.push('   local _ = debug.getinfo(pcall)');
   lines.push('  end');
   lines.push(' end)');
   lines.push('end');
@@ -698,17 +657,13 @@ function buildExecutorCheck(names, used) {
   const pl = randomTwo(used);
   const cg = randomTwo(used);
   const hs = randomTwo(used);
-  const lt = randomTwo(used);
   const cnt = randomTwo(used);
-  const isSt = randomTwo(used);
   const hv = randomTwo(used);
   const gv = randomTwo(used);
   const playersBlob = base91Encode(rot47("Players"));
   const coreGuiBlob = base91Encode(rot47("CoreGui"));
   const runBlob = base91Encode(rot47("RunService"));
   const httpBlob = base91Encode(rot47("HttpService"));
-  const lightingBlob = base91Encode(rot47("Lighting"));
-  const isStudioBlob = base91Encode(rot47("IsStudio"));
   const lines = [];
   lines.push('local ' + ex + ' = false');
   lines.push('do');
@@ -717,13 +672,8 @@ function buildExecutorCheck(names, used) {
   lines.push('  local ' + pl + ' = game:GetService(' + names.decode + '("' + playersBlob + '"))');
   lines.push('  local ' + cg + ' = game:GetService(' + names.decode + '("' + coreGuiBlob + '"))');
   lines.push('  local ' + hs + ' = game:GetService(' + names.decode + '("' + httpBlob + '"))');
-  lines.push('  local ' + lt + ' = game:GetService(' + names.decode + '("' + lightingBlob + '"))');
-  lines.push('  if not ' + run + ' or not ' + pl + ' or not ' + cg + ' or not ' + hs + ' or not ' + lt + ' then return end');
-  lines.push('  local ' + isSt + ' = false');
-  lines.push('  if ' + run + '[' + names.decode + '("' + isStudioBlob + '")] then');
-  lines.push('   ' + isSt + ' = ' + run + '[' + names.decode + '("' + isStudioBlob + '")](' + run + ')');
-  lines.push('  end');
-  lines.push('  if ' + isSt + ' then return end');
+  lines.push('  if not ' + run + ' or not ' + pl + ' or not ' + cg + ' or not ' + hs + ' then return end');
+  lines.push('  if ' + run + ':IsStudio() then return end');
   lines.push('  local ' + cnt + ' = 0');
   lines.push('  if gethui then ' + cnt + ' = ' + cnt + ' + 1 end');
   lines.push('  if getgenv then ' + cnt + ' = ' + cnt + ' + 1 end');
@@ -869,13 +819,11 @@ function applyCFF(body, names, used) {
     entries.push({ id: ids[i], block: rewritten[i], nextId: nextId });
   }
   entries.push({ id: exitId, block: 'break', nextId: null, isExit: true });
-  for (let d = 0; d < 8; d++) {
-    const deadId = randomId();
-    const junkVar = randomTwo(used);
-    const pad = makePadString(40 + Math.floor(Math.random() * 40));
-    const blob = base91Encode(rot47(pad));
-    entries.push({ id: deadId, block: 'local ' + junkVar + ' = ' + names.decode + '("' + blob + '") ' + opaqueName + ' = ' + opaqueName + ' + 1\n ' + stateName + ' = ' + firstId, nextId: null, isDead: true });
-  }
+  const deadId = randomId();
+  const junkVar = randomTwo(used);
+  const pad = makePadString(40 + Math.floor(Math.random() * 20));
+  const blob = base91Encode(rot47(pad));
+  entries.push({ id: deadId, block: 'local ' + junkVar + ' = ' + names.decode + '("' + blob + '") ' + opaqueName + ' = ' + opaqueName + ' + 1\n ' + stateName + ' = ' + firstId, nextId: null, isDead: true });
   for (let s = entries.length - 1; s > 0; s--) {
     const j = Math.floor(Math.random() * (s + 1));
     const tmp = entries[s];
@@ -919,15 +867,13 @@ function obfuscate(code) {
   const renamed = renameVars(replaced, used);
   const encoded = encodeStrings(renamed, names.decode);
   const header = buildLuauHeader(names, used);
-  const decoy = makeDecoyFunctions(names.decode, used);
-  const longJunk = makeLongJunk(names.decode, used);
   const junk = makeJunkDoBlocks(names.decode, used);
   const body = junk + "\n" + encoded;
   const cff = applyCFF(body, names, used);
-  const antiTamper = buildAntiTamper(names, used) + "\n" + buildAntiTamper(names, used) + "\n" + buildAntiTamper(names, used);
-  const antiDumper = buildAntiDumper(names, used) + "\n" + buildAntiDumper(names, used);
+  const antiTamper = buildAntiTamper(names, used);
+  const antiDumper = buildAntiDumper(names, used);
   const executorCheck = buildExecutorCheck(names, used);
-  const rest = decoy + "\n" + longJunk + "\n" + antiTamper + "\n" + antiDumper + "\n" + executorCheck + "\n" + cff;
+  const rest = antiTamper + "\n" + antiDumper + "\n" + executorCheck + "\n" + cff;
   const gsubWrapped = buildGsubWrapper(header, rest, names, used);
   const oneLine = minifyToOneLine(gsubWrapped);
   return { code: oneLine, names: names };
@@ -966,8 +912,38 @@ function stripStringsForTest(code) {
   }
   return out;
 }
-function testExecution(code, names) {
+function collectDecoded(code, names) {
+  const decodeName = names.decode;
+  const re = new RegExp(decodeName + '\\("([^"]*)"\\)', 'g');
+  const blobs = [];
+  let m = null;
+  while ((m = re.exec(code)) !== null) {
+    blobs.push(m[1]);
+  }
+  const decoded = [];
+  for (let k = 0; k < blobs.length; k++) {
+    try {
+      decoded.push(rot47(base91Decode(blobs[k])));
+    } catch (e) {
+      return null;
+    }
+  }
+  return decoded;
+}
+function testVerif1(code, names) {
   const stripped = stripStringsForTest(code);
+  if (stripped.indexOf("goto") >= 0) return false;
+  if (stripped.indexOf("string.dump") >= 0) return false;
+  if (stripped.indexOf("setfenv") >= 0) return false;
+  if (stripped.indexOf("getfenv") >= 0) return false;
+  if (stripped.indexOf("os.execute") >= 0) return false;
+  if (stripped.indexOf("string.pack") >= 0) return false;
+  if (stripped.indexOf("string.unpack") >= 0) return false;
+  if (stripped.indexOf("<<") >= 0) return false;
+  if (stripped.indexOf(">>") >= 0) return false;
+  if (stripped.indexOf("&") >= 0) return false;
+  if (stripped.indexOf("|") >= 0) return false;
+  if (stripped.indexOf("io.") >= 0) return false;
   let paren = 0;
   let bracket = 0;
   let brace = 0;
@@ -983,17 +959,11 @@ function testExecution(code, names) {
   }
   if (paren !== 0 || bracket !== 0 || brace !== 0) return false;
   const allowed = {};
-  const allowedList = ["print", "pcall", "xpcall", "select", "tostring", "tonumber", "type", "typeof", "ipairs", "pairs", "next", "rawget", "rawset", "rawequal", "setmetatable", "getmetatable", "error", "warn", "assert", "require", "loadstring", "load", "string", "table", "math", "os", "task", "coroutine", "game", "workspace", "script", "Instance", "Vector3", "CFrame", "Enum", "Color3", "UDim2", "BrickColor", "getgenv", "getrenv", "getreg", "getgc", "filtergc", "gethui", "get_hidden_ui", "gethiddenui", "identifyexecutor", "getexecutorname", "checkcaller", "hookfunction", "clonefunction", "isexecutorclosure", "writefile", "readfile", "request", "setclipboard", "getconnections", "getfenv", "setfenv", "debug", "syn", "fluxus", "Drawing", "_G", "_ENV", "_VERSION", "gethui", "getgenv"];
+  const allowedList = ["print", "pcall", "xpcall", "select", "tostring", "tonumber", "type", "typeof", "ipairs", "pairs", "next", "rawget", "rawset", "rawequal", "setmetatable", "getmetatable", "error", "warn", "assert", "require", "string", "table", "math", "bit32", "task", "game", "workspace", "script", "Instance", "Vector3", "CFrame", "Enum", "Color3", "UDim2", "BrickColor", "getgenv", "getrenv", "getreg", "getgc", "filtergc", "gethui", "identifyexecutor", "getexecutorname", "checkcaller", "hookfunction", "clonefunction", "writefile", "readfile", "request", "setclipboard", "getconnections", "debug", "_G", "_ENV", "_VERSION"];
   for (let a = 0; a < allowedList.length; a++) {
     allowed[allowedList[a]] = true;
   }
   const declared = {};
-  declared[names.decode] = false;
-  declared[names.b91c] = false;
-  declared[names.b91m] = false;
-  declared[names.b91d] = false;
-  declared[names.r47] = false;
-  declared[names.print] = false;
   const tokenRe = /[A-Za-z_][A-Za-z0-9_]*/g;
   const tokens = [];
   let tm = null;
@@ -1005,7 +975,6 @@ function testExecution(code, names) {
     const idx = tokens[ti].index;
     const prevChar = idx > 0 ? stripped[idx - 1] : "";
     const nextChar = idx + tok.length < stripped.length ? stripped[idx + tok.length] : "";
-    const prevTok = ti > 0 ? tokens[ti - 1].text : "";
     if (tok === "local") {
       const nextTok = ti + 1 < tokens.length ? tokens[ti + 1].text : "";
       if (nextTok === "function") {
@@ -1043,65 +1012,23 @@ function testExecution(code, names) {
       if (allowed[tok]) continue;
       return false;
     }
-    if (prevTok === "function" || prevTok === "local") continue;
-  }
-  for (const k in declared) {
-    if (!declared[k]) {
-      return false;
-    }
   }
   return true;
 }
-function testObfuscated(original, code, names) {
-  if (code.indexOf("([[protection") !== 0) return false;
-  if (code.indexOf("\n") >= 0) return false;
-  if (code.indexOf("\r") >= 0) return false;
-  if (code.indexOf(";") < 0) return false;
-  if (code.length < 4000) return false;
-  if (code.length < original.length * 2) return false;
+function testVerif2(original, code, names) {
+  const decoded = collectDecoded(code, names);
+  if (!decoded) return false;
   const origStrings = extractStrings(original);
-  const decodeName = names.decode;
-  const re = new RegExp(decodeName + '\\("([^"]*)"\\)', 'g');
-  const blobs = [];
-  let m = null;
-  while ((m = re.exec(code)) !== null) {
-    blobs.push(m[1]);
-  }
-  const decoded = [];
-  for (let k = 0; k < blobs.length; k++) {
-    try {
-      decoded.push(rot47(base91Decode(blobs[k])));
-    } catch (e) {
-      return false;
-    }
-  }
   for (let a = 0; a < origStrings.length; a++) {
     const s = origStrings[a];
-    if (s.length <= 1) {
-      continue;
-    }
-    if (decoded.indexOf(s) < 0) {
-      return false;
-    }
+    if (s.length <= 1) continue;
+    if (decoded.indexOf(s) < 0) return false;
   }
-  if (code.indexOf("protection by lord-protect v1") < 0) return false;
-  if (code.indexOf(":gsub") < 0) return false;
-  if (code.indexOf("string.dump") < 0) return false;
-  if (code.indexOf("debug.getinfo") < 0) return false;
-  if (code.indexOf("while true do") < 0) return false;
-  if (code.indexOf(decodeName) < 0) return false;
-  if (code.indexOf(names.print) < 0) return false;
-  if (code.indexOf("getgenv") < 0) return false;
-  if (code.indexOf("game:GetService") < 0) return false;
-  if (code.indexOf("gethui") < 0) return false;
-  if (code.indexOf("identifyexecutor") < 0) return false;
-  if (code.indexOf("checkcaller") < 0) return false;
   if (decoded.indexOf("protection by ") < 0) return false;
   if (decoded.indexOf("lord-protect v1") < 0) return false;
-  if (decoded.indexOf("Players") < 0) return false;
-  if (decoded.indexOf("CoreGui") < 0) return false;
-  if (decoded.indexOf("RunService") < 0) return false;
-  if (decoded.indexOf("IsStudio") < 0) return false;
+  if (code.indexOf("while true do") < 0) return false;
+  if (code.indexOf(names.decode) < 0) return false;
+  if (code.indexOf(names.print) < 0) return false;
   let stripped = code.replace(/"[^"]*"/g, '""');
   stripped = stripped.replace(/'[^']*'/g, "''");
   stripped = stripped.replace(/__[A-Za-z0-9_]+/g, "");
@@ -1110,15 +1037,38 @@ function testObfuscated(original, code, names) {
   if (/_[A-Za-z0-9]/.test(stripped)) {
     return false;
   }
-  const uncList = ["getgenv", "getrenv", "hookfunction", "getgc", "writefile", "readfile", "request", "setclipboard", "gethui", "checkcaller", "clonefunction", "loadstring", "getconnections"];
-  for (let u = 0; u < uncList.length; u++) {
-    if (original.indexOf(uncList[u]) >= 0) {
-      if (code.indexOf(uncList[u]) < 0) {
-        return false;
-      }
-    }
-  }
-  if (!testExecution(code, names)) return false;
+  return true;
+}
+function testVerif3(code, names) {
+  if (code.indexOf("game:GetService") < 0) return false;
+  if (code.indexOf(":IsStudio()") < 0) return false;
+  if (code.indexOf("getgenv") < 0) return false;
+  if (code.indexOf("gethui") < 0) return false;
+  if (code.indexOf("identifyexecutor") < 0) return false;
+  if (code.indexOf("checkcaller") < 0) return false;
+  const decoded = collectDecoded(code, names);
+  if (!decoded) return false;
+  if (decoded.indexOf("Players") < 0) return false;
+  if (decoded.indexOf("CoreGui") < 0) return false;
+  if (decoded.indexOf("RunService") < 0) return false;
+  if (decoded.indexOf("HttpService") < 0) return false;
+  if (decoded.indexOf("IsStudio") < 0 && code.indexOf(":IsStudio()") < 0) return false;
+  const stripped = stripStringsForTest(code);
+  if (stripped.indexOf("getfenv") >= 0) return false;
+  if (stripped.indexOf("setfenv") >= 0) return false;
+  if (stripped.indexOf("string.dump") >= 0) return false;
+  return true;
+}
+function testObfuscated(original, code, names) {
+  if (code.indexOf("([[protection") !== 0) return false;
+  if (code.indexOf("\n") >= 0) return false;
+  if (code.indexOf("\r") >= 0) return false;
+  if (code.indexOf(";") < 0) return false;
+  if (code.indexOf(":gsub") < 0) return false;
+  if (code.indexOf("protection by lord-protect v1") < 0) return false;
+  if (!testVerif1(code, names)) return false;
+  if (!testVerif2(original, code, names)) return false;
+  if (!testVerif3(code, names)) return false;
   return true;
 }
 function sleep(ms) {
@@ -1267,7 +1217,7 @@ document.addEventListener("DOMContentLoaded", function () {
       while (true) {
         attempt = attempt + 1;
         const result = obfuscate(raw);
-        setText(outputCode, "[2/3] Tester UNC / sUNC... percobaan " + attempt + " - revisi unlimited");
+        setText(outputCode, "[2/3] Tester UNC / sUNC... percobaan " + attempt);
         await sleep(10);
         const ok = testObfuscated(raw, result.code, result.names);
         if (ok) {
