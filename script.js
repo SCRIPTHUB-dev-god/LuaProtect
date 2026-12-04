@@ -79,10 +79,15 @@ const PRESERVE_LIST = ["game","workspace","script","print","pairs","ipairs","tos
 const PRESERVE_MAP = {};
 for (let pi = 0; pi < PRESERVE_LIST.length; pi++) PRESERVE_MAP[PRESERVE_LIST[pi]] = true;
 
-function randomTwo(used) {
+/* Generator Nama Variabel/Fungsi: Panjang Min 2, Maksimal 4 karakter, tanpa underscore */
+function randomName(used) {
   let name;
+  const len = 2 + Math.floor(Math.random() * 3); // Panjang antara 2, 3, atau 4 karakter
   do {
-    name = LETTERS.charAt(Math.floor(Math.random() * 26)) + LETTERS.charAt(Math.floor(Math.random() * 26));
+    name = "";
+    for (let k = 0; k < len; k++) {
+      name += LETTERS.charAt(Math.floor(Math.random() * LETTERS.length));
+    }
   } while ((name in used) || KEYWORDS.indexOf(name) >= 0 || TWO_BAD[name]);
   used[name] = true;
   return name;
@@ -98,7 +103,7 @@ function parseParams(code, i, map, used, out) {
       const start = i;
       while (i < code.length && isNameChar(code[i])) i++;
       const name = code.slice(start, i);
-      out.push(name in PRESERVE_MAP ? name : (map[name] || (map[name] = randomTwo(used))));
+      out.push(name in PRESERVE_MAP ? name : (map[name] || (map[name] = randomName(used))));
     } else { out.push(code[i]); i = i + 1; }
   }
   if (i < code.length && code[i] === ")") { out.push(")"); i = i + 1; }
@@ -112,7 +117,7 @@ function renameVars(code) {
   function readName() { const start = i; while (i < code.length && isNameChar(code[i])) i++; return code.slice(start, i); }
   function mapName(name) {
     if (name in PRESERVE_MAP) return name;
-    if (!(name in map)) map[name] = randomTwo(used);
+    if (!(name in map)) map[name] = randomName(used);
     return map[name];
   }
   while (i < code.length) {
@@ -299,8 +304,8 @@ function makeJunkDoBlocks() {
   const count = 2 + Math.floor(Math.random() * 2);
   let out = "";
   for (let k = 0; k < count; k++) {
-    const a = randomTwo(junkUsed);
-    const b = randomTwo(junkUsed);
+    const a = randomName(junkUsed);
+    const b = randomName(junkUsed);
     const s1 = makePadString(8 + Math.floor(Math.random() * 8));
     const s2 = makePadString(8 + Math.floor(Math.random() * 8));
     out += "do local " + a + '=D("' + base91Encode(rot47(s1)) + '") local ' + b + '=D("' + base91Encode(rot47(s2)) + '") ' + a + "=" + a + ".." + b + " end;";
@@ -407,7 +412,7 @@ function hoistSegment(seg, names, seen) {
 }
 
 function emitDispatcher(segs) {
-  const cf = randomTwo(cffUsed);
+  const cf = randomName(cffUsed);
   const names = []; const seen = {};
   for (let k = 0; k < segs.length; k++) segs[k] = hoistSegment(segs[k], names, seen);
   let out = "";
@@ -693,12 +698,14 @@ function wrapGsub(inner) {
   return '([[code protection by lord-protect v1 | anti-dump active | tamper-hash:9f8e7a6b]]):gsub(".+", function()\n' + inner + "\nend)";
 }
 
-/* ============ Fungsi Minify & Sanitasi Titik Koma (Tugas 2) ============ */
+/* ============ Perbaikan Minify untuk Mencegah Bug Karakter `:` ============ */
 function minifyToOneLine(code) {
   const lines = code.split(/\r?\n/).map(function(l) { return l.trim(); }).filter(Boolean);
   let out = lines.join(";");
 
-  // Perbaikan penempatan pemisah local/for/if
+  // Mencegah spasi di sekitar titik dua `:` terpotong atau merusak metode method call (seperti game:HttpGet)
+  out = out.replace(/\s*:\s*/g, ":");
+
   out = out.replace(/local\s+([^;]+?)\s+local\s+/g, "local $1;local ");
   out = out.replace(/local\s+([^;]+?)\s+for\s+/g, "local $1;for ");
   out = out.replace(/local\s+([^;]+?)\s+if\s+/g, "local $1;if ");
@@ -720,9 +727,7 @@ function minifyToOneLine(code) {
   return out;
 }
 
-/* ============ Validasi Otomatis & Balance Kurung ============ */
 function validateOutput(code) {
-  // Cek pola `;` ilegal yang tidak boleh ada di Luau
   const illegalPatterns = [/\bthen;/, /\bdo;/, /\belse;/, /\brepeat;/, /function\s*\([^)]*\)\s*;/];
   for (let i = 0; i < illegalPatterns.length; i++) {
     if (illegalPatterns[i].test(code)) {
@@ -730,7 +735,6 @@ function validateOutput(code) {
     }
   }
 
-  // Cek balance kurung (), {}, []
   let bRound = 0, bCurly = 0, bSquare = 0;
   let inString = false, stringChar = '';
   for (let i = 0; i < code.length; i++) {
@@ -756,7 +760,7 @@ function validateOutput(code) {
     }
   }
   if (bRound !== 0 || bCurly !== 0 || bSquare !== 0) {
-    throw new Error("Validation Error: Kurung tidak balance (Round:" + bRound + ", Curly:" + bCurly + ", Square:" + bSquare + ")");
+    throw new Error("Validation Error: Kurung tidak balance");
   }
   return true;
 }
@@ -779,7 +783,6 @@ function obfuscate(code) {
   const inner = buildLuauHeader(enc1, enc2);
   let finalCode = minifyToOneLine(wrapGsub(inner));
   
-  // Pastikan tidak ada titik koma gantung di akhir gsub wrapper
   if (finalCode.endsWith(";")) {
     finalCode = finalCode.slice(0, -1);
   }
@@ -893,7 +896,7 @@ document.addEventListener("DOMContentLoaded", function () {
   function protect() {
     const raw = inputCode ? inputCode.value.trim() : "";
     if (!raw) {
-      if (outputCode) outputCode.textContent = "Paste Luau source first.";
+      if (outputCode) outputCode.textContent = "Paste Luau source first. Data required.";
       return;
     }
     updateStats(raw.length, 0);
