@@ -44,7 +44,7 @@ function base91Encode(data) {
 
 function base91Decode(text) {
   let v = -1, b = 0, n = 0; const out = [];
-  for (const ch of text) {
+  for (let ch of text) {
     if (!(ch in B91_MAP)) continue;
     const p = B91_MAP[ch];
     if (v < 0) { v = p; }
@@ -79,15 +79,11 @@ const PRESERVE_LIST = ["game","workspace","script","print","pairs","ipairs","tos
 const PRESERVE_MAP = {};
 for (let pi = 0; pi < PRESERVE_LIST.length; pi++) PRESERVE_MAP[PRESERVE_LIST[pi]] = true;
 
-/* Panjang nama variabel/fungsi: Min 2, Maks 4 karakter tanpa underscore */
+/* Nama variabel: tepat 2 huruf acak, konsisten */
 function randomName(used) {
   let name;
-  const len = 2 + Math.floor(Math.random() * 3);
   do {
-    name = "";
-    for (let k = 0; k < len; k++) {
-      name += LETTERS.charAt(Math.floor(Math.random() * LETTERS.length));
-    }
+    name = LETTERS.charAt(Math.floor(Math.random() * 26)) + LETTERS.charAt(Math.floor(Math.random() * 26));
   } while ((name in used) || KEYWORDS.indexOf(name) >= 0 || TWO_BAD[name]);
   used[name] = true;
   return name;
@@ -523,7 +519,7 @@ function flattenDoBlocks(code) {
         if (endPos < 0) { out.push(w); continue; }
         let body = code.slice(i + 1, endPos);
         body = flattenFunctions(flattenDoBlocks(body));
-        out.push("do;");
+        out.push("do");
         out.push(emitDispatcher(splitStatements(body)));
         out.push("end;");
         i = endPos + 3;
@@ -589,7 +585,7 @@ function luaOps(ops) {
   }).join(",") + "}";
 }
 
-/* ============ Dual-VM dengan Safe Environment & Env Logger Luau ============ */
+/* ============ Dual-VM dengan Nama Fungsi LP_ dan UPM Aman Biner ============ */
 function buildLuauHeader(enc1, enc2) {
   const prBlob = base91Encode(rot47("pr"));
   const intBlob = base91Encode(rot47("int"));
@@ -599,7 +595,9 @@ function buildLuauHeader(enc1, enc2) {
   L.push("for i=1,#B91C do");
   L.push("B91M[string.sub(B91C,i,i)]=i-1");
   L.push("end");
-  L.push("local function B91D(s)");
+  
+  // Fungsi dengan awalan LP_
+  L.push("local function LP_b91d(s)");
   L.push("local v=-1;local b=0;local n=0;local o={}");
   L.push("for i=1,#s do");
   L.push("local p=B91M[string.sub(s,i,i)]");
@@ -621,7 +619,8 @@ function buildLuauHeader(enc1, enc2) {
   L.push("end");
   L.push("return table.concat(o)");
   L.push("end");
-  L.push("local function R47(s)");
+
+  L.push("local function LP_r47(s)");
   L.push("local t={}");
   L.push("for i=1,#s do");
   L.push("local b=string.byte(s,i)");
@@ -630,28 +629,31 @@ function buildLuauHeader(enc1, enc2) {
   L.push("end");
   L.push("return table.concat(t)");
   L.push("end");
-  L.push("local function D(s) return R47(B91D(s)) end");
-  
-  // Env Logger & Anti-Dump yang aman untuk Luau (menggunakan loadstring asli executor)
-  L.push("local function envLog()");
+
+  L.push("local function LP_d(s) return LP_r47(LP_b91d(s)) end");
+
+  // Env Logger Luau yang aman
+  L.push("local function LP_envLog()");
   L.push("if not loadstring then");
   L.push("local t={};for i=1,50 do table.insert(t,math.random()) end;return table.concat(t)");
   L.push("end");
   L.push("end");
-  L.push("envLog()");
+  L.push("LP_envLog()");
 
   L.push("local P=nil");
   L.push("do");
   L.push("local g=_G");
-  L.push('local k=D("' + prBlob + '")..D("' + intBlob + '")');
+  L.push('local k=LP_d("' + prBlob + '")..LP_d("' + intBlob + '")');
   L.push("P=g[k]");
   L.push("end");
-  L.push("local function REV(s)");
+
+  L.push("local function LP_rev(s)");
   L.push("local t={}");
   L.push("for i=#s,1,-1 do table.insert(t,string.sub(s,i,i)) end");
   L.push("return table.concat(t)");
   L.push("end");
-  L.push("local function BXOR(a,b)");
+
+  L.push("local function LP_bxor(a,b)");
   L.push("local r=0;local p=1");
   L.push("for q=1,8 do");
   L.push("local x=a%2;local y=b%2");
@@ -660,43 +662,53 @@ function buildLuauHeader(enc1, enc2) {
   L.push("end");
   L.push("return r");
   L.push("end");
-  L.push("local function UXX(s,key)");
+
+  L.push("local function LP_uxx(s,key)");
   L.push("local t={}");
   L.push("for i=1,#s do");
   L.push("local b=string.byte(s,i)");
   L.push("local kc=string.byte(key,((i-1)%#key)+1)");
-  L.push("table.insert(t,string.char(BXOR(b,kc)))");
+  L.push("table.insert(t,string.char(LP_bxor(b,kc)))");
   L.push("end");
   L.push("return table.concat(t)");
   L.push("end");
-  L.push("local function UPM(s,inv)");
+
+  // LP_upm aman terhadap byte biner (mencegah error arithmetic on nil)
+  L.push("local function LP_upm(s,inv)");
   L.push("local t={}");
   L.push("for i=1,#s do");
-  L.push("local idx=B91M[string.sub(s,i,i)]");
+  L.push("local ch=string.sub(s,i,i)");
+  L.push("local idx=B91M[ch]");
+  L.push("if idx then");
   L.push("table.insert(t,string.char(string.byte(B91C,inv[idx+1]+1)))");
+  L.push("else");
+  L.push("table.insert(t,ch)");
+  L.push("end");
   L.push("end");
   L.push("return table.concat(t)");
   L.push("end");
-  L.push("local function RUN(ops,data)");
+
+  L.push("local function LP_run(ops,data)");
   L.push("local s=data");
   L.push("for i=1,#ops do");
   L.push("local op=ops[i];local c=op[1]");
-  L.push("if c==1 then s=R47(s)");
-  L.push("elseif c==2 then s=B91D(s)");
-  L.push("elseif c==3 then s=REV(s)");
-  L.push("elseif c==4 then s=UXX(s,op[2])");
-  L.push("elseif c==5 then s=UPM(s,op[2])");
+  L.push("if c==1 then s=LP_r47(s)");
+  L.push("elseif c==2 then s=LP_b91d(s)");
+  L.push("elseif c==3 then s=LP_rev(s)");
+  L.push("elseif c==4 then s=LP_uxx(s,op[2])");
+  L.push("elseif c==5 then s=LP_upm(s,op[2])");
   L.push("elseif c==6 then end");
   L.push("end");
   L.push("return s");
   L.push("end");
-  L.push("_G.D=D;_G.P=P");
+
+  L.push("_G.D=LP_d;_G.P=P");
   L.push("local ops1=" + luaOps(enc1.ops));
   L.push('local blob1="' + enc1.blob + '"');
-  L.push("local src1=RUN(ops1,blob1)");
+  L.push("local src1=LP_run(ops1,blob1)");
   L.push("local ops2=" + luaOps(enc2.ops));
   L.push('local blob2="' + enc2.blob + '"');
-  L.push("local src2=RUN(ops2,blob2)");
+  L.push("local src2=LP_run(ops2,blob2)");
   L.push("if src1 and src2 then");
   L.push("local f=loadstring(src2)");
   L.push("if f~=nil then pcall(f) end");
@@ -708,12 +720,11 @@ function wrapGsub(inner) {
   return '([[code protection by lord-protect v1 | anti-dump active | tamper-hash:9f8e7a6b]]):gsub(".+", function()\n' + inner + "\nend)";
 }
 
-/* ============ Minify yang Diperbaiki (Mencegah `do;`) ============ */
+/* ============ Minify yang Aman (Mencegah `do;`) ============ */
 function minifyToOneLine(code) {
   const lines = code.split(/\r?\n/).map(function(l) { return l.trim(); }).filter(Boolean);
   let out = lines.join(";");
 
-  // Lindungi operator titik dua `:` pada pemanggilan method agar tidak terganggu spasi/titik koma
   out = out.replace(/\s*:\s*/g, ":");
 
   out = out.replace(/local\s+([^;]+?)\s+local\s+/g, "local $1;local ");
@@ -721,10 +732,9 @@ function minifyToOneLine(code) {
   out = out.replace(/local\s+([^;]+?)\s+if\s+/g, "local $1;if ");
   out = out.replace(/}\s+local\s+/g, "};local ");
 
-  // PERBAIKAN UTAMA: Hilangkan titik koma setelah keyword pembuka blok, termasuk 'do'
+  // Jangan tambahkan titik koma setelah 'do' atau keyword pembuka blok lainnya
   out = out.replace(/\b(then|do|else|repeat|function\s*\(.*?\)|local\s+function\s+[a-zA-Z_][a-zA-Z0-9_]*\s*\(.*?\))\s*;/g, "$1 ");
   
-  // Hapus titik koma sebelum keyword penutup blok
   out = out.replace(/;\s*\b(end|until|elseif|else)\b/g, " $1");
 
   out = out.replace(/;[ ]+/g, ";");
@@ -738,7 +748,6 @@ function minifyToOneLine(code) {
 }
 
 function validateOutput(code) {
-  // Regex diperbarui untuk memastikan tidak ada do; atau keyword pembuka lain yang diikuti titik koma
   const illegalPatterns = [/\bthen;/, /\bdo;/, /\belse;/, /\brepeat;/, /function\s*\([^)]*\)\s*;/];
   for (let i = 0; i < illegalPatterns.length; i++) {
     if (illegalPatterns[i].test(code)) {
@@ -823,7 +832,7 @@ function testObfuscated(original, finalCode, payloadSource) {
     if (finalCode.indexOf("'" + s + "'") >= 0) return false;
   }
   const hay = finalCode + "\n" + payloadSource;
-  const mustHave = ["do", "RUN", "loadstring", "while true", "P", "D(", "gsub", "code protection by lord-protect v1"];
+  const mustHave = ["do", "LP_run", "loadstring", "while true", "P", "D(", "gsub", "code protection by lord-protect v1"];
   for (let u = 0; u < mustHave.length; u++) {
     if (hay.indexOf(mustHave[u]) < 0) return false;
   }
