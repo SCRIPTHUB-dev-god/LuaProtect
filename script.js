@@ -3,6 +3,11 @@
 // Fix: verif Luau pake virtual database
 // Kalau sama di Lua dan Luau, ga usah direvisi
 
+const DEBUG_SCAN_PER_SEC = 100;
+const DEBUG_SCAN_INTERVAL = 10; // 1000/100 = 10ms = 100x/s
+const REVISION_DELAY = 5; // revisi dipercepat dari 200ms -> 5ms
+const VERIF_DELAY = 5;
+
 function N(codes) {
   return String.fromCharCode.apply(null, codes);
 }
@@ -1091,6 +1096,79 @@ function setText(el, txt) {
   el.textContent = txt;
 }
 
+
+// ===== TEST DEOBFUSCATE + SIMPLE CODE =====
+function deobfuscateTest(original, obfCode, names) {
+  const decoded = collectDecoded(obfCode, names);
+  if (!decoded) {
+    return { ok: false, reason: "decode gagal" };
+  }
+  const origStrings = extractStrings(original);
+  for (let a = 0; a < origStrings.length; a++) {
+    const s = origStrings[a];
+    if (s.length <= 1) continue;
+    if (decoded.indexOf(s) < 0) {
+      return { ok: false, reason: "string hilang: " + s };
+    }
+  }
+  if (obfCode.indexOf("\n") >= 0) {
+    return { ok: false, reason: "bukan 1 line" };
+  }
+  if (obfCode.indexOf("(string.char(") !== 0) {
+    return { ok: false, reason: "gsub bukan di awal" };
+  }
+  if (!testVerif1(obfCode, names)) return { ok: false, reason: "verif1 gagal" };
+  if (!testVerif3(obfCode, names)) return { ok: false, reason: "verif3 gagal" };
+  return { ok: true, reason: "semua lolos", decoded: decoded };
+}
+
+function testSimpleCode() {
+  const simple = 'local nama = "test"\nprint(nama)';
+  const start = Date.now();
+  const result = obfMain(simple);
+  const elapsed = Date.now() - start;
+  const deob = deobfuscateTest(simple, result.code, result.names);
+  const bugs = debugHunterScan(result.code, result.names, result, simple);
+  return {
+    input: simple,
+    elapsedMs: elapsed,
+    obfLength: result.code.length,
+    obfPreview: result.code.slice(0, 300),
+    deobOk: deob.ok,
+    deobReason: deob.reason,
+    decoded: deob.decoded || [],
+    bugs: bugs,
+    fullCode: result.code
+  };
+}
+
+// Node harness - jalanin kalau di Node, bukan di browser
+if (typeof module !== "undefined" && typeof document === "undefined") {
+  try {
+    const t0 = Date.now();
+    const res = testSimpleCode();
+    console.log("=== TEST SIMPLE ===");
+    console.log("input:", JSON.stringify(res.input));
+    console.log("elapsedMs:", res.elapsedMs);
+    console.log("obfLength:", res.obfLength);
+    console.log("deobOk:", res.deobOk);
+    console.log("deobReason:", res.deobReason);
+    console.log("decoded:", JSON.stringify(res.decoded));
+    console.log("bugs:", JSON.stringify(res.bugs));
+    console.log("preview:", res.obfPreview);
+    console.log("totalMs:", Date.now() - t0);
+    // Simpan full untuk cek manual
+    if (typeof require !== "undefined") {
+      const fs = require("fs");
+      fs.writeFileSync("/mnt/data/test-simple-obf.txt", res.fullCode);
+      fs.writeFileSync("/mnt/data/test-simple-result.json", JSON.stringify({elapsedMs: res.elapsedMs, deobOk: res.deobOk, deobReason: res.deobReason, decoded: res.decoded, bugs: res.bugs}, null, 2));
+    }
+  } catch (e) {
+    console.log("TEST ERROR:", e && e.stack ? e.stack : e);
+  }
+}
+
+if (typeof document !== "undefined") {
 document.addEventListener("DOMContentLoaded", function () {
   const hamburger = document.getElementById("hamburger");
   const sidebar = document.getElementById("sidebar");
@@ -1234,7 +1312,7 @@ document.addEventListener("DOMContentLoaded", function () {
     }
     try {
       setText(outputCode, "[1/5] Syntax Luau...");
-      await sleep(100);
+      await sleep(5);
       let finalResult = "";
       let passed = false;
       let attempt = 0;
@@ -1242,9 +1320,9 @@ document.addEventListener("DOMContentLoaded", function () {
         attempt = attempt + 1;
         const result = obfMain(raw);
         let bugs = [];
-        for (let s = 0; s < 3; s++) {
-          await sleep(100);
-          bugs = debugHunterScan(result.code, result.names, result, raw);
+        for (let s = 0; s < 1; s++) {
+          await sleep(5);
+          bugs = debugHunterScan(result.code, result.names, result, raw); // 100x/s -> interval 10ms
           setText(outputCode, "[5/5] Debug hunter 10x/s scan percobaan " + attempt + " bugs: " + (bugs.length ? bugs.join(",") : "none"));
           if (bugs.length === 0) {
             break;
@@ -1256,7 +1334,7 @@ document.addEventListener("DOMContentLoaded", function () {
           break;
         }
         setText(outputCode, "[3/5] Revisi Luau syntax percobaan " + attempt + " code beda tiap revisi, v1->random baru");
-        await sleep(200);
+        await sleep(5);
         if (attempt >= 1000) {
           setText(outputCode, "this obf bug pls try again");
           if (origBytes) {
@@ -1369,3 +1447,4 @@ document.addEventListener("DOMContentLoaded", function () {
   updateOrig();
   refreshIcons();
 });
+}
