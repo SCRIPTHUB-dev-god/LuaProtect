@@ -2,8 +2,9 @@
 
 /* ============================================================
    Lord-Protect v1 — Luau protector (VM + CFF)
+   Wiring: Stark Monochromatic HTML (#inputCode / #outputCode ...)
    Output: gsub wrapper pertama, variabel v1/v2 -> 2 huruf
-   random konsisten, newline -> ;
+   random konsisten tanpa underscore, newline -> ;
    ============================================================ */
 
 /* ============ Base91 + ROT47 (JS side) ============ */
@@ -66,7 +67,7 @@ const PRESERVE_LIST = ["game","workspace","script","print","pairs","ipairs","tos
 const PRESERVE_MAP = {};
 for (let pi = 0; pi < PRESERVE_LIST.length; pi++) PRESERVE_MAP[PRESERVE_LIST[pi]] = true;
 
-/* v1, v2, v3 ... -> random 2 huruf, konsisten antar pemakaian */
+/* v1, v2, v3 ... -> random 2 huruf, konsisten antar pemakaian, tanpa underscore */
 let labelSeq = 0;
 const sharedUsed = {};
 function randomTwo(used) {
@@ -588,7 +589,7 @@ function buildLuauHeader(enc) {
   L.push("local function B91D(s)");
   L.push(" local v = -1 local b = 0 local n = 0 local o = {}");
   L.push(" for i = 1, #s do");
-  L.push("  local p = B91M[string.sub(s, i, i)]");
+  L.push("  local p = B91M[string.sub(B91C, i, i)]");
   L.push("  if p then");
   L.push("   if v < 0 then v = p");
   L.push("   else");
@@ -743,10 +744,16 @@ function testObfuscated(original, finalCode, payloadSource) {
   return true;
 }
 
-/* ============ UI wiring ============ */
+/* ============================================================
+   WIRING — Stark Monochromatic HTML
+   IDs: hamburger, sidebar, sidebarOverlay, .nav-item[data-tab],
+   .tab-panel, inputCode, outputCode, protectBtn, clearBtn,
+   copyBtn, origBytes, protBytes, growPct
+   ============================================================ */
 document.addEventListener("DOMContentLoaded", function () {
   const hamburger = document.getElementById("hamburger");
   const sidebar = document.getElementById("sidebar");
+  const sidebarOverlay = document.getElementById("sidebarOverlay");
   const navItems = document.querySelectorAll(".nav-item");
   const panels = document.querySelectorAll(".tab-panel");
   const inputCode = document.getElementById("inputCode");
@@ -754,30 +761,48 @@ document.addEventListener("DOMContentLoaded", function () {
   const protectBtn = document.getElementById("protectBtn");
   const clearBtn = document.getElementById("clearBtn");
   const copyBtn = document.getElementById("copyBtn");
-  const sidebarOverlay = document.getElementById("sidebarOverlay");
+  const origBytes = document.getElementById("origBytes");
+  const protBytes = document.getElementById("protBytes");
+  const growPct = document.getElementById("growPct");
 
   function refreshIcons() { if (window.lucide) lucide.createIcons(); }
+
   function toggleSidebar() {
-    sidebar.classList.toggle("open");
+    if (sidebar) sidebar.classList.toggle("open");
     if (sidebarOverlay) sidebarOverlay.classList.toggle("open");
-    refreshIcons();
   }
+  if (hamburger) hamburger.addEventListener("click", toggleSidebar);
   if (sidebarOverlay) sidebarOverlay.addEventListener("click", toggleSidebar);
 
   function showTab(tabName) {
     navItems.forEach(function (item) { item.classList.toggle("active", item.dataset.tab === tabName); });
-    panels.forEach(function (panel) { panel.classList.toggle("active", panel.id === "panel-" + tabName); });
-    sidebar.classList.remove("open");
+    panels.forEach(function (panel) { panel.classList.toggle("active", panel.id === tabName); });
+    if (sidebar) sidebar.classList.remove("open");
     if (sidebarOverlay) sidebarOverlay.classList.remove("open");
     refreshIcons();
   }
-  function clearAll() {
-    inputCode.value = "";
-    outputCode.textContent = "Waiting for input stream...";
-    inputCode.focus();
+  navItems.forEach(function (item) {
+    item.addEventListener("click", function () { showTab(item.dataset.tab); });
+  });
+
+  function setStat(elm, value) { if (elm) elm.textContent = value; }
+  function updateStats(orig, prot) {
+    setStat(origBytes, String(orig));
+    setStat(protBytes, String(prot));
+    const pct = orig > 0 && prot > 0 ? Math.max(0, Math.round((prot - orig) / orig * 100)) + "%" : "0%";
+    setStat(growPct, pct);
   }
+
+  function clearAll() {
+    if (inputCode) inputCode.value = "";
+    if (outputCode) outputCode.textContent = "Waiting for input stream...";
+    updateStats(0, 0);
+    if (inputCode) inputCode.focus();
+  }
+
   function copyOutput() {
-    const text = outputCode.textContent || "";
+    const text = (outputCode && outputCode.textContent) || "";
+    if (!text || text.indexOf("Waiting") === 0 || text.indexOf("Paste") === 0 || text.indexOf("ERROR") === 0) return;
     const area = document.createElement("textarea");
     area.value = text;
     area.setAttribute("readonly", "");
@@ -787,35 +812,51 @@ document.addEventListener("DOMContentLoaded", function () {
     area.select();
     document.execCommand("copy");
     document.body.removeChild(area);
+    if (!copyBtn) return;
+    const oldHTML = copyBtn.innerHTML;
     copyBtn.textContent = "Copied to Clipboard";
-    setTimeout(function () { copyBtn.textContent = "Copy Protected Output"; }, 1200);
+    setTimeout(function () { copyBtn.innerHTML = oldHTML; refreshIcons(); }, 1200);
   }
+
   function protect() {
-    const raw = inputCode.value.trim();
-    if (!raw) { outputCode.textContent = "Paste Luau code first."; return; }
+    const raw = inputCode ? inputCode.value.trim() : "";
+    if (!raw) {
+      if (outputCode) outputCode.textContent = "Paste Luau source first.";
+      return;
+    }
+    updateStats(raw.length, 0);
     try {
-      outputCode.textContent = "[1/3] Memproses bentuk kode...";
+      if (outputCode) outputCode.textContent = "[1/3] Compiling source...";
       let finalResult = "";
       let passed = false;
       for (let attempt = 0; attempt < 3; attempt++) {
         const candidate = obfuscate(raw);
-        outputCode.textContent = "[2/3] Tester UNC / sUNC... percobaan " + (attempt + 1);
-        const ok = testObfuscated(raw, candidate.code, candidate.payload);
-        if (ok) { finalResult = candidate.code; passed = true; break; }
+        if (outputCode) outputCode.textContent = "[2/3] Validating UNC / sUNC pass " + (attempt + 1);
+        if (testObfuscated(raw, candidate.code, candidate.payload)) {
+          finalResult = candidate.code;
+          passed = true;
+          break;
+        }
       }
       if (!passed) {
-        outputCode.textContent = "[2/3] Tester UNC / sUNC... FAIL, revisi otomatis, hasil belum dikeluarkan";
+        if (outputCode) outputCode.textContent = "[2/3] Validation failed after auto-retry; output not emitted.";
         return;
       }
-      outputCode.textContent = finalResult;
+      if (outputCode) outputCode.textContent = finalResult;
+      updateStats(raw.length, finalResult.length);
     } catch (err) {
-      outputCode.textContent = "ERROR: " + err.message;
+      if (outputCode) outputCode.textContent = "ERROR: " + err.message;
     }
   }
-  if (hamburger) hamburger.addEventListener("click", toggleSidebar);
-  navItems.forEach(function (item) { item.addEventListener("click", function () { showTab(item.dataset.tab); }); });
+
   if (protectBtn) protectBtn.addEventListener("click", protect);
   if (clearBtn) clearBtn.addEventListener("click", clearAll);
   if (copyBtn) copyBtn.addEventListener("click", copyOutput);
+  if (inputCode) {
+    inputCode.addEventListener("input", function () {
+      const prev = protBytes && parseInt(protBytes.textContent, 10) || 0;
+      updateStats(inputCode.value.trim().length, prev);
+    });
+  }
   refreshIcons();
 });
