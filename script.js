@@ -303,7 +303,7 @@ function makeJunkDoBlocks() {
     const b = randomTwo(junkUsed);
     const s1 = makePadString(8 + Math.floor(Math.random() * 8));
     const s2 = makePadString(8 + Math.floor(Math.random() * 8));
-    out += "do local " + a + '=D("' + base91Encode(rot47(s1)) + '");local ' + b + '=D("' + base91Encode(rot47(s2)) + '");' + a + "=" + a + ".." + b + " end;";
+    out += "do local " + a + '=D("' + base91Encode(rot47(s1)) + '") local ' + b + '=D("' + base91Encode(rot47(s2)) + '") ' + a + "=" + a + ".." + b + " end;";
   }
   return out;
 }
@@ -690,21 +690,75 @@ function buildLuauHeader(enc1, enc2) {
 }
 
 function wrapGsub(inner) {
-  return '([[code protection by lord-protect v1 | anti-dump active | tamper-hash:9f8e7a6b]]):gsub(".+", function()\n' + inner + "\nend))";
+  return '([[code protection by lord-protect v1 | anti-dump active | tamper-hash:9f8e7a6b]]):gsub(".+", function()\n' + inner + "\nend)";
 }
 
+/* ============ Fungsi Minify & Sanitasi Titik Koma (Tugas 2) ============ */
 function minifyToOneLine(code) {
   const lines = code.split(/\r?\n/).map(function(l) { return l.trim(); }).filter(Boolean);
   let out = lines.join(";");
+
+  // Perbaikan penempatan pemisah local/for/if
   out = out.replace(/local\s+([^;]+?)\s+local\s+/g, "local $1;local ");
   out = out.replace(/local\s+([^;]+?)\s+for\s+/g, "local $1;for ");
   out = out.replace(/local\s+([^;]+?)\s+if\s+/g, "local $1;if ");
   out = out.replace(/}\s+local\s+/g, "};local ");
+
+  // Hapus titik koma ilegal setelah keyword pembuka blok / function
+  out = out.replace(/\b(then|do|else|repeat|function\s*\(.*?\)|local\s+function\s+[a-zA-Z_][a-zA-Z0-9_]*\s*\(.*?\))\s*;/g, "$1 ");
+  
+  // Hapus titik koma sebelum keyword penutup
+  out = out.replace(/;\s*\b(end|until|elseif|else)\b/g, " $1");
+
   out = out.replace(/;[ ]+/g, ";");
   out = out.replace(/;{2,}/g, ";");
   out = out.replace(/\s+;/g, ";");
-  if (out.length > 0 && out.charAt(out.length - 1) !== ";") out = out + ";";
+
+  if (out.length > 0 && out.charAt(out.length - 1) !== ";") {
+    out = out + ";";
+  }
   return out;
+}
+
+/* ============ Validasi Otomatis & Balance Kurung ============ */
+function validateOutput(code) {
+  // Cek pola `;` ilegal yang tidak boleh ada di Luau
+  const illegalPatterns = [/\bthen;/, /\bdo;/, /\belse;/, /\brepeat;/, /function\s*\([^)]*\)\s*;/];
+  for (let i = 0; i < illegalPatterns.length; i++) {
+    if (illegalPatterns[i].test(code)) {
+      throw new Error("Validation Error: Ditemukan pola titik koma ilegal -> " + illegalPatterns[i]);
+    }
+  }
+
+  // Cek balance kurung (), {}, []
+  let bRound = 0, bCurly = 0, bSquare = 0;
+  let inString = false, stringChar = '';
+  for (let i = 0; i < code.length; i++) {
+    const c = code[i];
+    if (inString) {
+      if (c === stringChar && code[i - 1] !== '\\') inString = false;
+      continue;
+    }
+    if (c === '"' || c === "'") {
+      inString = true;
+      stringChar = c;
+      continue;
+    }
+    if (c === '(') bRound++;
+    else if (c === ')') bRound--;
+    else if (c === '{') bCurly++;
+    else if (c === '}') bCurly--;
+    else if (c === '[') bSquare++;
+    else if (c === ']') bSquare--;
+
+    if (bRound < 0 || bCurly < 0 || bSquare < 0) {
+      throw new Error("Validation Error: Kurung penutup berlebih pada indeks " + i);
+    }
+  }
+  if (bRound !== 0 || bCurly !== 0 || bSquare !== 0) {
+    throw new Error("Validation Error: Kurung tidak balance (Round:" + bRound + ", Curly:" + bCurly + ", Square:" + bSquare + ")");
+  }
+  return true;
 }
 
 function obfuscate(code) {
@@ -724,9 +778,13 @@ function obfuscate(code) {
 
   const inner = buildLuauHeader(enc1, enc2);
   let finalCode = minifyToOneLine(wrapGsub(inner));
-  if (finalCode.endsWith(");")) {
+  
+  // Pastikan tidak ada titik koma gantung di akhir gsub wrapper
+  if (finalCode.endsWith(";")) {
     finalCode = finalCode.slice(0, -1);
   }
+
+  validateOutput(finalCode);
   return { code: finalCode, payload: body, blob: enc2.blob, ops: enc2.ops };
 }
 
@@ -734,7 +792,6 @@ function testObfuscated(original, finalCode, payloadSource) {
   const tokens = original.match(/[A-Za-z_][A-Za-z0-9_.]*/g) || [];
   for (let i = 0; i < tokens.length; i++) {
     if (shouldReviseToken(tokens[i])) {
-      // Token masuk luaOnly (seperti getfenv/setfenv), pastikan tidak bocor mentah ke payload
       if (payloadSource.indexOf(tokens[i]) >= 0) return false;
     }
   }
