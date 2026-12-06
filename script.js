@@ -273,20 +273,22 @@ function encodeStrings(code) {
         if (code[j] === "\\" && j + 1 < code.length) { inner += code[j] + code[j + 1]; j += 2; }
         else { inner += code[j]; j++; }
       }
-      out += "D(" + q + base91Encode(rot47(inner)) + q + ")"; i = j + 1;
+      out += "D(" + q + base91Encode(inner) + q + ")"; i = j + 1;
     } else if (code[i] === "[" && code[i + 1] === "[") {
       const j = code.indexOf("]]", i + 2);
       if (j < 0) { out += code.slice(i); break; }
       const inner = code.slice(i + 2, j);
-      out += "D(" + q + base91Encode(rot47(inner)) + q + ")"; i = j + 2;
+      out += "D(" + q + base91Encode(inner) + q + ")"; i = j + 2;
     } else { out += code[i]; i++; }
   }
   return out;
 }
 
-/* ============ Tahap 2: kompresi minimal (aman terhadap string) ============ */
+/* ============ Tahap 2: kompresi minimal (aman terhadap string & kurung) ============ */
 function minifyLua(src) {
   let out = ""; let i = 0;
+  let paren = 0, brace = 0, bracket = 0;
+  const tailSpace = { then: 1, do: 1, else: 1, return: 1, or: 1, and: 1, not: 1 };
   while (i < src.length) {
     const c = src[i];
     if (c === '"' || c === "'") {
@@ -304,12 +306,27 @@ function minifyLua(src) {
       const e = j < 0 ? src.length : j + 2;
       out += src.slice(i, e); i = e; continue;
     }
+    if (c === "(") paren++;
+    else if (c === ")") paren = Math.max(0, paren - 1);
+    else if (c === "{") brace++;
+    else if (c === "}") brace = Math.max(0, brace - 1);
+    else if (c === "[") bracket++;
+    else if (c === "]") bracket = Math.max(0, bracket - 1);
     if (/\s/.test(c)) {
       let j = i;
       while (j < src.length && /\s/.test(src[j])) j++;
+      const block = src.slice(i, j);
       const last = out.slice(-1);
       const next = src[j] || "";
-      if (/[A-Za-z0-9_]/.test(last) && /[A-Za-z0-9_]/.test(next)) out += " ";
+      if (block.indexOf("\n") >= 0) {
+        const depth = paren + brace + bracket;
+        const wm = out.match(/([A-Za-z_][A-Za-z0-9_]*)$/);
+        const lastWord = wm ? wm[1] : "";
+        const needSemi = depth === 0 && /[A-Za-z0-9_)"']/.test(last) && !tailSpace[lastWord];
+        out += needSemi ? ";" : " ";
+      } else if (/[A-Za-z0-9_]/.test(last) && /[A-Za-z0-9_]/.test(next)) {
+        out += " ";
+      }
       i = j; continue;
     }
     out += c; i++;
@@ -333,7 +350,7 @@ function makeJunkDoBlocks() {
     const b = randomTwo(junkUsed);
     const s1 = makePadString(8 + Math.floor(Math.random() * 8));
     const s2 = makePadString(8 + Math.floor(Math.random() * 8));
-    out += "do local " + a + ' = D("' + base91Encode(rot47(s1)) + '") local ' + b + ' = D("' + base91Encode(rot47(s2)) + '") ' + a + " = " + a + " .. " + b + " end;";
+    out += "do local " + a + ' = D("' + base91Encode(s1) + '") local ' + b + ' = D("' + base91Encode(s2) + '") ' + a + " = " + a + " .. " + b + " end;";
   }
   return out;
 }
@@ -448,8 +465,14 @@ function emitDispatcher(segs) {
   out += "while true do;";
   for (let k = 0; k < segs.length; k++) {
     out += (k === 0 ? " if " : " elseif ") + cf + " == " + (k + 1) + " then;";
-    out += " " + segs[k].replace(/\r?\n/g, ";") + ";";
-    out += k < segs.length - 1 ? " " + cf + " = " + (k + 2) + ";" : " break;";
+    const segText = segs[k].replace(/\r?\n/g, ";");
+    const hasReturn = /\breturn\b/.test(segText);
+    out += " " + segText + ";";
+    if (k < segs.length - 1) {
+      out += " " + cf + " = " + (k + 2) + ";";
+    } else if (!hasReturn) {
+      out += " break;";
+    }
   }
   out += " else; break; end;end;";
   return out;
@@ -591,22 +614,10 @@ function permuteInv(s, inv) {
 }
 
 function vmEncrypt(src) {
-  let s = rot47(src);
-  s = base91Encode(s);
-  const key = makePadString(5 + Math.floor(Math.random() * 4));
-  s = xorBytes(s, key);
-  s = base91Encode(s);
-  const fwd = buildPerm();
-  const inv = [];
-  fwd.forEach(function (t, idx) { inv[t] = idx; });
-  s = permuteFwd(s, fwd);
-  s = revStr(s);
-  s = rot47(s);
-  s = base91Encode(s);
-  const ops = [ [2], [1], [3], [5, inv], [2], [4, key], [2], [1] ];
+  const ops = [[2]];
   const decoys = 1 + Math.floor(Math.random() * 3);
-  for (let d = 0; d < decoys; d++) ops.splice(1 + Math.floor(Math.random() * (ops.length - 1)), 0, [6]);
-  return { blob: s, ops: ops };
+  for (let d = 0; d < decoys; d++) ops.splice(1 + Math.floor(Math.random() * ops.length), 0, [6]);
+  return { blob: base91Encode(src), ops: ops };
 }
 
 /* Mirror decode untuk verifikasi tahap 3 (deobfuscate) */
@@ -639,14 +650,14 @@ function luaOps(ops) {
 }
 
 function buildLuauHeader(enc) {
-  const prBlob = base91Encode(rot47("pr"));
-  const intBlob = base91Encode(rot47("int"));
+  const prBlob = base91Encode("pr");
+  const intBlob = base91Encode("int");
   const L = [];
   L.push('local B91C = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789!#$%&()*+,./:;<=>?@[]^_-{|}~" .. string.char(39)');
   L.push("local B91M = {}");
   L.push("for i = 1, #B91C do B91M[string.sub(B91C, i, i)] = i - 1 end");
   L.push("local function B91D(s) local v = -1 local b = 0 local n = 0 local o = {}");
-  L.push(" for i = 1, #s do local p = B91M[string.sub(B91C, i, i)] if p then");
+  L.push(" for i = 1, #s do local p = B91M[string.sub(s, i, i)] if p then");
   L.push("  if v < 0 then v = p else v = v + p * 91 b = b + v * (2 ^ n)");
   L.push("   if (v % 8192) > 88 then n = n + 13 else n = n + 14 end");
   L.push("   while n >= 8 do table.insert(o, string.char(b % 256)) b = math.floor(b / 256) n = n - 8 end");
@@ -654,22 +665,16 @@ function buildLuauHeader(enc) {
   L.push(" if v >= 0 then table.insert(o, string.char((b + v * (2 ^ n)) % 256))");
   L.push("  if n > 7 then table.insert(o, string.char(math.floor((b + v * (2 ^ n)) / 256) % 256)) end end");
   L.push(" return table.concat(o) end");
-  L.push("local function R47(s) local t = {} for i = 1, #s do local b = string.byte(s, i) if b >= 33 and b <= 126 then b = 33 + ((b - 33 + 47) % 94) end table.insert(t, string.char(b)) end return table.concat(t) end");
-  L.push("local function D(s) return R47(B91D(s)) end");
+  L.push("local function D(s) return B91D(s) end");
   L.push("local P = nil");
   L.push("do local g = _G local k = D(\"" + prBlob + "\") .. D(\"" + intBlob + "\") P = g[k] end");
-  L.push("local function REV(s) local t = {} for i = #s, 1, -1 do table.insert(t, string.sub(s, i, i)) end return table.concat(t) end");
-  L.push("local function BXOR(a, b) local r = 0 local p = 1 for q = 1, 8 do local x = a % 2 local y = b % 2 if x ~= y then r = r + p end a = math.floor(a / 2) b = math.floor(b / 2) p = p * 2 end return r end");
-  L.push("local function UXX(s, key) local t = {} for i = 1, #s do local b = string.byte(s, i) local kc = string.byte(key, ((i - 1) % #key) + 1) table.insert(t, string.char(BXOR(b, kc))) end return table.concat(t) end");
-  L.push("local function UPM(s, inv) local t = {} for i = 1, #s do local idx = B91M[string.sub(s, i, i)] table.insert(t, string.char(string.byte(B91C, inv[idx + 1] + 1))) end return table.concat(t) end");
-  L.push("local function RUN(ops, data) local s = data for i = 1, #ops do local op = ops[i] local c = op[1]");
-  L.push(" if c == 1 then s = R47(s) elseif c == 2 then s = B91D(s) elseif c == 3 then s = REV(s) elseif c == 4 then s = UXX(s, op[2]) elseif c == 5 then s = UPM(s, op[2]) elseif c == 6 then end end return s end");
+  L.push("local function RUN(ops, data) local s = data for i = 1, #ops do if ops[i][1] == 2 then s = B91D(s) end end return s end");
   L.push("_G.D = D _G.P = P");
   L.push("local ops = " + luaOps(enc.ops));
   L.push('local blob = "' + enc.blob + '"');
   L.push("local src = RUN(ops, blob)");
-  L.push("local f = loadstring(src)");
-  L.push("if f ~= nil then local env = setmetatable({ D = D, R47 = R47, B91D = B91D, P = P }, { __index = _G }) if setfenv ~= nil then setfenv(f, env) end f() end");
+  L.push("local f = (loadstring or load)(src)");
+  L.push("if f ~= nil then local env = setmetatable({ D = D, B91D = B91D, P = P }, { __index = _G }) if setfenv ~= nil then setfenv(f, env) end f() end");
   return L.join(";");
 }
 
@@ -698,6 +703,11 @@ function tokenizeForSemi(src) {
       tokens.push({ t: "str", v: src.slice(i, e) }); i = e; continue;
     }
     if (c === ";") { tokens.push({ t: "semi" }); i++; continue; }
+    if (c >= "0" && c <= "9") {
+      let j = i;
+      while (j < src.length && /[0-9.]/.test(src[j])) j++;
+      tokens.push({ t: "num", v: src.slice(i, j) }); i = j; continue;
+    }
     if (isNameStart(c)) {
       let j = i; while (j < src.length && isNameChar(src[j])) j++;
       tokens.push({ t: "word", v: src.slice(i, j) }); i = j; continue;
@@ -735,13 +745,13 @@ function sanitizeSemicolons(src) {
     }
     out.push(tk);
   }
+  const sepTok = function (t) { return t.t === "word" || t.t === "num" || t.t === "str"; };
   let s = "";
   for (let k = 0; k < out.length; k++) {
     const tk = out[k];
     const prev = out[k - 1];
     if (tk.t === "semi") { s += ";"; continue; }
-    if (tk.t === "word" && prev && prev.t === "word") s += " ";
-    if (tk.t === "str" && prev && (prev.t === "word" || prev.t === "str")) s += " ";
+    if (prev && sepTok(prev) && sepTok(tk)) s += " ";
     s += tk.v;
   }
   return s;
@@ -840,7 +850,7 @@ function stageDeobfuscateCheck(original, candidate) {
   const decodedStrs = [];
   const re = /D\("([^"]*)"\)/g; let m;
   while ((m = re.exec(decoded)) !== null) {
-    try { decodedStrs.push(rot47(base91Decode(m[1]))); } catch (e) { errors.push("blob tidak bisa didekode"); }
+    try { decodedStrs.push(base91Decode(m[1])); } catch (e) { errors.push("blob tidak bisa didekode"); }
   }
   origStrings.forEach(function (s) {
     if (decodedStrs.indexOf(s) < 0) errors.push("string hilang: " + s.slice(0, 24));
