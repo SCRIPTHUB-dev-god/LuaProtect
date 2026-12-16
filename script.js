@@ -174,11 +174,12 @@ function obfuscateNew(mainCode, keys) {
     'nHex = ENIGMA_DEC("' + nHexEnigma + '")',
     'enigmaPlain = RSA_DEC_B91(blob, dHex, nHex)',
     'plain = ENIGMA_DEC(enigmaPlain)',
-    '(loadstring or load)(plain)()'
+    '_f = loadstring(plain)',
+    'if _f then _f() end'
   ];
   // locals hoisted: need to declare them before CFF so they are captured
   let out = runtime + "\n";
-  out += "local blob, dHex, nHex, enigmaPlain, plain\n";
+  out += "local blob, dHex, nHex, enigmaPlain, plain, _f\n";
   out += cffStrong(blocks, "func");
   return { code: out, blobB91, dHexEnigma, nHexEnigma, enigmaPlain };
 }
