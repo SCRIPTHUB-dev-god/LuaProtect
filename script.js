@@ -7,8 +7,6 @@ const getStartedButton = document.getElementById("getStartedButton");
 const backButton = document.getElementById("backButton");
 const loaderName = document.getElementById("loaderName");
 const mainContent = document.getElementById("mainContent");
-const mainId = document.getElementById("mainId");
-const stageId = document.getElementById("stageId");
 const newButton = document.getElementById("newButton");
 const publishButton = document.getElementById("publishButton");
 const statusText = document.getElementById("statusText");
@@ -19,6 +17,8 @@ const copyButton = document.getElementById("copyButton");
 const projectList = document.getElementById("projectList");
 
 let editingId = null;
+let currentMainId = null;
+let currentStageId = null;
 
 function makeId(prefix) {
     return prefix + "-" + Math.random().toString(36).slice(2, 10);
@@ -40,8 +40,8 @@ function resetForm() {
     editingId = null;
     loaderName.value = "";
     mainContent.value = "";
-    mainId.value = makeId("main");
-    stageId.value = makeId("stage1");
+    currentMainId = makeId("main");
+    currentStageId = makeId("stage1");
     statusText.textContent = "";
     publishedBox.classList.add("hidden");
 }
@@ -49,11 +49,9 @@ function resetForm() {
 function showPublished(project) {
     publishedName.textContent = project.name;
     publishedInfo.textContent =
-        DOMAIN + "\n" +
+        DOMAIN + "loader/" + project.id + "\n" +
         "loader: " + project.name + "\n" +
-        "main.lua ID: " + project.mainId + "\n" +
-        "stage1.lua ID: " + project.stageId + "\n" +
-        "status: Published, bootstrap ready";
+        "status: Published";
     publishedBox.classList.remove("hidden");
 }
 
@@ -74,7 +72,7 @@ function renderProjects() {
         const title = document.createElement("strong");
         title.textContent = project.name;
         const meta = document.createElement("small");
-        meta.textContent = project.mainId + " / " + project.stageId;
+        meta.textContent = "Published";
         info.append(title, meta);
 
         const actions = document.createElement("div");
@@ -88,8 +86,8 @@ function renderProjects() {
             editingId = project.id;
             loaderName.value = project.name;
             mainContent.value = project.mainContent;
-            mainId.value = project.mainId;
-            stageId.value = project.stageId;
+            currentMainId = project.mainId;
+            currentStageId = project.stageId;
             showPublished(project);
             statusText.textContent = "Project dibuka.";
         });
@@ -136,8 +134,8 @@ publishButton.addEventListener("click", () => {
         id: editingId || makeId("project"),
         name,
         mainContent: content,
-        mainId: mainId.value,
-        stageId: stageId.value,
+        mainId: currentMainId,
+        stageId: currentStageId,
         domain: DOMAIN,
         publishedAt: new Date().toISOString()
     };
