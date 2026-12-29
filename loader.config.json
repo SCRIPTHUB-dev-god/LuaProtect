@@ -1,4 +1,4 @@
 {
-  "name": "loader.lua",
-  "content": "loadstring(game:HttpGet(\"{{origin}}/\"))()"
+  "name": "luau-pro",
+  "domain": "https://luau-pro.vercel.app/"
 }
