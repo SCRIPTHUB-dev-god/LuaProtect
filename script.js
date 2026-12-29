@@ -20,8 +20,12 @@ let editingId = null;
 let currentMainId = null;
 let currentStageId = null;
 
-function makeId(prefix) {
-    return prefix + "-" + Math.random().toString(36).slice(2, 10);
+function makeRawId() {
+    return Math.random().toString(36).slice(2, 10);
+}
+
+function cleanId(id) {
+    return String(id || "").replace(/^project-/, "");
 }
 
 function loadProjects() {
@@ -38,10 +42,10 @@ function saveProjects(projects) {
 
 function resetForm() {
     editingId = null;
+    currentMainId = makeRawId();
+    currentStageId = makeRawId();
     loaderName.value = "";
     mainContent.value = "";
-    currentMainId = makeId("main");
-    currentStageId = makeId("stage1");
     statusText.textContent = "";
     publishedBox.classList.add("hidden");
 }
@@ -49,7 +53,7 @@ function resetForm() {
 function showPublished(project) {
     publishedName.textContent = project.name;
     publishedInfo.textContent =
-        DOMAIN + "loader/" + project.id + "\n" +
+        DOMAIN + "loader/" + cleanId(project.id) + "\n" +
         "loader: " + project.name + "\n" +
         "status: Published";
     publishedBox.classList.remove("hidden");
@@ -83,11 +87,11 @@ function renderProjects() {
         openButton.type = "button";
         openButton.textContent = "Open";
         openButton.addEventListener("click", () => {
-            editingId = project.id;
+            editingId = cleanId(project.id);
+            currentMainId = project.mainId || makeRawId();
+            currentStageId = project.stageId || makeRawId();
             loaderName.value = project.name;
             mainContent.value = project.mainContent;
-            currentMainId = project.mainId;
-            currentStageId = project.stageId;
             showPublished(project);
             statusText.textContent = "Project dibuka.";
         });
@@ -97,7 +101,7 @@ function renderProjects() {
         deleteButton.type = "button";
         deleteButton.textContent = "Hapus";
         deleteButton.addEventListener("click", () => {
-            saveProjects(loadProjects().filter((item) => item.id !== project.id));
+            saveProjects(loadProjects().filter((item) => cleanId(item.id) !== cleanId(project.id)));
             renderProjects();
             statusText.textContent = "Project dihapus.";
         });
@@ -131,28 +135,23 @@ publishButton.addEventListener("click", () => {
     }
 
     const project = {
-        id: editingId || makeId("project"),
+        id: cleanId(editingId) || makeRawId(),
         name,
         mainContent: content,
-        mainId: currentMainId,
-        stageId: currentStageId,
+        mainId: currentMainId || makeRawId(),
+        stageId: currentStageId || makeRawId(),
         domain: DOMAIN,
         publishedAt: new Date().toISOString()
     };
 
-    const projects = loadProjects();
-    const index = projects.findIndex((item) => item.id === project.id);
-    if (index >= 0) {
-        projects[index] = project;
-    } else {
-        projects.unshift(project);
-    }
+    const projects = loadProjects().filter((item) => cleanId(item.id) !== project.id);
+    projects.unshift(project);
 
     editingId = project.id;
     saveProjects(projects);
     renderProjects();
     showPublished(project);
-    statusText.textContent = "Published. Loader web siap dipakai.";
+    statusText.textContent = "Published.";
 });
 
 copyButton.addEventListener("click", async () => {
