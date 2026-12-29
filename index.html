@@ -1,454 +1,91 @@
 <!DOCTYPE html>
 <html lang="id">
-<head>
+<head><style>
+@font-face {
+  font-family: "Optimistic";
+  font-style: normal;
+  font-weight: 400 600;
+  font-display: swap;
+  src: url("/fonts/OptimisticAI_VF_Optimized.woff2") format("woff2");
+}
+@font-face {
+  font-family: "Optimistic Mono";
+  font-style: normal;
+  font-weight: 400;
+  font-display: swap;
+  src: url("/fonts/OptimisticMono_W_TextRegular.woff2") format("woff2");
+}
+:where(html) {
+  font-family: "Optimistic", system-ui, sans-serif;
+}
+:where(code, pre, kbd, samp) {
+  font-family: "Optimistic Mono", ui-monospace, monospace;
+}
+</style>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
 <meta name="color-scheme" content="dark">
-<title>Vault</title>
-<style>
-    * {
-        box-sizing: border-box;
-        margin: 0;
-        padding: 0;
-    }
-
-    body {
-        min-height: 100svh;
-        display: grid;
-        place-items: center;
-        padding: 20px;
-        font-family: Inter, ui-sans-system, system-ui, -apple-system, "Segoe UI", sans-serif;
-        color: #f5f5f5;
-        background:
-            radial-gradient(560px 380px at 18% 12%, rgba(255, 255, 255, 0.16), transparent 62%),
-            radial-gradient(520px 360px at 84% 88%, rgba(255, 255, 255, 0.10), transparent 62%),
-            #050505;
-    }
-
-    .card {
-        position: relative;
-        width: min(980px, 100%);
-        padding: 28px;
-        border-radius: 28px;
-        background: linear-gradient(135deg, rgba(255, 255, 255, 0.14), rgba(255, 255, 255, 0.05) 46%, rgba(255, 255, 255, 0.09));
-        border: 1px solid rgba(255, 255, 255, 0.20);
-        box-shadow:
-            inset 0 1px 0 rgba(255, 255, 255, 0.35),
-            inset 1px 0 0 rgba(255, 255, 255, 0.14),
-            inset 0 -1px 0 rgba(255, 255, 255, 0.08),
-            0 24px 60px rgba(0, 0, 0, 0.45);
-        backdrop-filter: blur(24px) saturate(160%);
-        -webkit-backdrop-filter: blur(24px) saturate(160%);
-    }
-
-    .card::before {
-        content: "";
-        position: absolute;
-        inset: 0;
-        border-radius: inherit;
-        background: linear-gradient(115deg, rgba(255, 255, 255, 0.18), transparent 34%);
-        pointer-events: none;
-    }
-
-    h1 {
-        position: relative;
-        font-size: 28px;
-        font-weight: 700;
-        letter-spacing: -0.02em;
-    }
-
-    .subtitle {
-        position: relative;
-        margin-top: 8px;
-        font-size: 14px;
-        line-height: 1.6;
-        color: rgba(255, 255, 255, 0.62);
-    }
-
-    .layout {
-        position: relative;
-        display: grid;
-        grid-template-columns: 1fr 1fr;
-        gap: 18px;
-        margin-top: 22px;
-        align-items: start;
-    }
-
-    .panel {
-        border-radius: 18px;
-        padding: 16px;
-        background: rgba(0, 0, 0, 0.34);
-        border: 1px solid rgba(255, 255, 255, 0.13);
-        box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.10);
-        backdrop-filter: blur(18px) saturate(140%);
-        -webkit-backdrop-filter: blur(18px) saturate(140%);
-    }
-
-    .panel-title {
-        font-size: 13px;
-        font-weight: 700;
-        letter-spacing: 0.08em;
-        text-transform: uppercase;
-        color: rgba(255, 255, 255, 0.55);
-    }
-
-    label {
-        display: block;
-        margin-top: 16px;
-        font-size: 13px;
-        font-weight: 600;
-        color: rgba(255, 255, 255, 0.78);
-    }
-
-    input,
-    textarea {
-        width: 100%;
-        margin-top: 8px;
-        border: 1px solid rgba(255, 255, 255, 0.16);
-        border-radius: 12px;
-        padding: 11px 12px;
-        font: inherit;
-        font-size: 14px;
-        color: #ffffff;
-        background: rgba(255, 255, 255, 0.06);
-        box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.12);
-        outline: none;
-    }
-
-    textarea {
-        min-height: 132px;
-        resize: vertical;
-        font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
-        font-size: 13px;
-        line-height: 1.6;
-    }
-
-    input:focus,
-    textarea:focus {
-        border-color: rgba(255, 255, 255, 0.42);
-        background: rgba(255, 255, 255, 0.09);
-    }
-
-    .hint {
-        margin-top: 8px;
-        font-size: 12px;
-        line-height: 1.55;
-        color: rgba(255, 255, 255, 0.48);
-    }
-
-    .hint code {
-        font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
-        color: rgba(255, 255, 255, 0.72);
-    }
-
-    .actions {
-        display: flex;
-        flex-wrap: wrap;
-        gap: 8px;
-        margin-top: 16px;
-    }
-
-    button {
-        appearance: none;
-        border: 1px solid rgba(255, 255, 255, 0.20);
-        border-radius: 10px;
-        padding: 8px 13px;
-        font: inherit;
-        font-size: 13px;
-        font-weight: 600;
-        color: #ffffff;
-        background: linear-gradient(180deg, rgba(255, 255, 255, 0.20), rgba(255, 255, 255, 0.08));
-        box-shadow:
-            inset 0 1px 0 rgba(255, 255, 255, 0.32),
-            0 6px 16px rgba(0, 0, 0, 0.22);
-        backdrop-filter: blur(14px) saturate(150%);
-        -webkit-backdrop-filter: blur(14px) saturate(150%);
-        cursor: pointer;
-        transition: background 160ms ease, transform 160ms ease;
-    }
-
-    button:hover {
-        background: linear-gradient(180deg, rgba(255, 255, 255, 0.27), rgba(255, 255, 255, 0.12));
-    }
-
-    button:active {
-        transform: scale(0.97);
-    }
-
-    .status {
-        margin-top: 12px;
-        min-height: 18px;
-        font-size: 12px;
-        color: rgba(255, 255, 255, 0.52);
-    }
-
-    .output {
-        border-radius: 18px;
-        overflow: hidden;
-        background: rgba(0, 0, 0, 0.34);
-        border: 1px solid rgba(255, 255, 255, 0.13);
-        box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.10);
-        backdrop-filter: blur(18px) saturate(140%);
-        -webkit-backdrop-filter: blur(18px) saturate(140%);
-    }
-
-    .output-header {
-        display: flex;
-        align-items: center;
-        justify-content: space-between;
-        gap: 12px;
-        padding: 10px 10px 10px 16px;
-        border-bottom: 1px solid rgba(255, 255, 255, 0.10);
-        background: linear-gradient(180deg, rgba(255, 255, 255, 0.09), rgba(255, 255, 255, 0.03));
-    }
-
-    .file-name {
-        display: inline-flex;
-        align-items: center;
-        gap: 8px;
-        min-width: 0;
-        overflow: hidden;
-        text-overflow: ellipsis;
-        white-space: nowrap;
-        font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
-        font-size: 13px;
-        color: rgba(255, 255, 255, 0.68);
-    }
-
-    .file-name::before {
-        content: "";
-        flex: 0 0 auto;
-        width: 7px;
-        height: 7px;
-        border-radius: 50%;
-        background: rgba(255, 255, 255, 0.75);
-        box-shadow: 0 0 0 3px rgba(255, 255, 255, 0.10);
-    }
-
-    pre {
-        padding: 16px;
-        overflow-x: auto;
-        font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
-        font-size: 14px;
-        line-height: 1.65;
-        color: rgba(255, 255, 255, 0.92);
-        white-space: pre-wrap;
-        word-break: break-all;
-    }
-
-    @media (max-width: 760px) {
-        .layout {
-            grid-template-columns: 1fr;
-        }
-    }
-
-    @media (max-width: 560px) {
-        .card {
-            padding: 22px;
-            border-radius: 24px;
-        }
-
-        h1 {
-            font-size: 24px;
-        }
-
-        pre {
-            font-size: 13px;
-        }
-    }
-</style>
+<title>luau-pro</title>
+<link rel="stylesheet" href="style.css">
 </head>
 <body>
-    <main class="card">
-        <h1>Vault</h1>
-        <p class="subtitle">Atur nama dan isi loader. Output di kanan langsung berubah.</p>
+<main class="shell">
+    <section id="dashboardView" class="card">
+        <p class="domain">luau-pro.vercel.app</p>
+        <h1>Dashboard</h1>
+        <p class="sub">Buat loader, kasih nama, isi main.lua, publish.</p>
+        <button id="getStartedButton" class="primary" type="button">Get Started</button>
+    </section>
 
-        <div class="layout">
-            <section class="panel" aria-label="Setting loader">
-                <div class="panel-title">Setting</div>
-
-                <label for="loaderName">Nama loader</label>
-                <input id="loaderName" type="text" value="loader.lua" autocomplete="off" spellcheck="false">
-
-                <label for="loaderContent">Isi loader</label>
-                <textarea id="loaderContent" autocomplete="off" spellcheck="false"></textarea>
-                <p class="hint">Tulis <code>{{origin}}</code> kalau mau alamat site ini keisi otomatis.</p>
-
-                <div class="actions">
-                    <button id="saveButton" type="button">Simpan</button>
-                    <button id="downloadLoaderButton" type="button">Download loader</button>
-                    <button id="downloadConfigButton" type="button">Download config</button>
-                    <button id="importConfigButton" type="button">Import config</button>
-                    <button id="resetButton" type="button">Reset</button>
-                </div>
-                <input id="importConfigInput" type="file" accept="application/json,.json" hidden>
-                <p class="status" id="statusText"></p>
-            </section>
-
-            <section class="output" aria-label="Output loader">
-                <div class="output-header">
-                    <span class="file-name" id="outputName">loader.lua</span>
-                    <button id="copyButton" type="button">Copy</button>
-                </div>
-                <pre><code id="loaderCode"></code></pre>
-            </section>
+    <section id="projectView" class="card hidden">
+        <div class="row">
+            <div>
+                <p class="domain">luau-pro.vercel.app</p>
+                <h1>Project</h1>
+            </div>
+            <button id="backButton" class="ghost" type="button">Back</button>
         </div>
-    </main>
 
-<script>
-    const STORAGE_KEY = "vault-loader-setting";
-    const defaultSetting = {
-        name: "loader.lua",
-        content: 'loadstring(game:HttpGet("{{origin}}/"))()'
-    };
+        <label>
+            Nama loader
+            <input id="loaderName" type="text" placeholder="nama loader">
+        </label>
 
-    const loaderName = document.getElementById("loaderName");
-    const loaderContent = document.getElementById("loaderContent");
-    const outputName = document.getElementById("outputName");
-    const loaderCode = document.getElementById("loaderCode");
-    const copyButton = document.getElementById("copyButton");
-    const saveButton = document.getElementById("saveButton");
-    const resetButton = document.getElementById("resetButton");
-    const downloadLoaderButton = document.getElementById("downloadLoaderButton");
-    const downloadConfigButton = document.getElementById("downloadConfigButton");
-    const importConfigButton = document.getElementById("importConfigButton");
-    const importConfigInput = document.getElementById("importConfigInput");
-    const statusText = document.getElementById("statusText");
+        <label>
+            Isi main.lua
+            <textarea id="mainContent" rows="10" placeholder="paste isi main.lua di sini"></textarea>
+        </label>
 
-    function cleanName(name) {
-        const cleaned = String(name || "").trim().replace(/[\\/:*?"<>|]/g, "");
-        return cleaned || defaultSetting.name;
-    }
+        <div class="grid">
+            <label>
+                main.lua ID
+                <input id="mainId" type="text" readonly>
+            </label>
+            <label>
+                stage1.lua ID
+                <input id="stageId" type="text" readonly>
+            </label>
+        </div>
 
-    function renderContent(content) {
-        return String(content || "").split("{{origin}}").join(window.location.origin);
-    }
+        <div class="row">
+            <button id="newButton" class="ghost" type="button">Project Baru</button>
+            <button id="publishButton" class="primary" type="button">Publish</button>
+        </div>
 
-    function currentSetting() {
-        return {
-            name: cleanName(loaderName.value),
-            content: loaderContent.value
-        };
-    }
+        <p id="statusText" class="sub"></p>
 
-    function applySetting(setting) {
-        loaderName.value = cleanName(setting.name);
-        loaderContent.value = String(setting.content || "");
-        updateOutput();
-    }
+        <section id="publishedBox" class="output hidden">
+            <div class="row">
+                <strong id="publishedName">loader</strong>
+                <button id="copyButton" class="ghost" type="button">Copy</button>
+            </div>
+            <pre id="publishedInfo"></pre>
+        </section>
 
-    function updateOutput() {
-        const setting = currentSetting();
-        outputName.textContent = setting.name;
-        loaderCode.textContent = renderContent(setting.content);
-    }
-
-    function setStatus(text) {
-        statusText.textContent = text;
-    }
-
-    function downloadFile(fileName, text, type) {
-        const blob = new Blob([text], { type: type });
-        const url = URL.createObjectURL(blob);
-        const link = document.createElement("a");
-        link.href = url;
-        link.download = fileName;
-        document.body.appendChild(link);
-        link.click();
-        link.remove();
-        setTimeout(() => URL.revokeObjectURL(url), 500);
-    }
-
-    async function loadSetting() {
-        try {
-            const saved = localStorage.getItem(STORAGE_KEY);
-            if (saved) {
-                applySetting(JSON.parse(saved));
-                setStatus("Setting dari browser ini.");
-                return;
-            }
-        } catch {}
-
-        try {
-            const response = await fetch("loader.config.json", { cache: "no-store" });
-            if (response.ok) {
-                applySetting(await response.json());
-                setStatus("Setting dari loader.config.json.");
-                return;
-            }
-        } catch {}
-
-        applySetting(defaultSetting);
-    }
-
-    loaderName.addEventListener("input", updateOutput);
-    loaderContent.addEventListener("input", updateOutput);
-
-    saveButton.addEventListener("click", () => {
-        const setting = currentSetting();
-        loaderName.value = setting.name;
-        localStorage.setItem(STORAGE_KEY, JSON.stringify(setting));
-        updateOutput();
-        setStatus("Tersimpan di browser ini.");
-    });
-
-    resetButton.addEventListener("click", () => {
-        localStorage.removeItem(STORAGE_KEY);
-        applySetting(defaultSetting);
-        setStatus("Balik ke bawaan.");
-    });
-
-    downloadLoaderButton.addEventListener("click", () => {
-        const setting = currentSetting();
-        downloadFile(setting.name, renderContent(setting.content), "text/plain;charset=utf-8");
-    });
-
-    downloadConfigButton.addEventListener("click", () => {
-        downloadFile("loader.config.json", JSON.stringify(currentSetting(), null, 2) + "\n", "application/json;charset=utf-8");
-        setStatus("Config siap commit ke GitHub.");
-    });
-
-    importConfigButton.addEventListener("click", () => {
-        importConfigInput.click();
-    });
-
-    importConfigInput.addEventListener("change", async () => {
-        const file = importConfigInput.files[0];
-        if (!file) return;
-
-        try {
-            applySetting(JSON.parse(await file.text()));
-            setStatus("Config keimport, belum tersimpan.");
-        } catch {
-            setStatus("Config tidak kebaca.");
-        }
-
-        importConfigInput.value = "";
-    });
-
-    copyButton.addEventListener("click", async () => {
-        const text = renderContent(loaderContent.value);
-
-        try {
-            await navigator.clipboard.writeText(text);
-        } catch {
-            const textArea = document.createElement("textarea");
-            textArea.value = text;
-            textArea.style.position = "fixed";
-            textArea.style.opacity = "0";
-            document.body.appendChild(textArea);
-            textArea.select();
-            document.execCommand("copy");
-            textArea.remove();
-        }
-
-        copyButton.textContent = "Copied";
-        setTimeout(() => {
-            copyButton.textContent = "Copy";
-        }, 1200);
-    });
-
-    loadSetting();
-</script>
-</body>
+        <h2>Project Kamu</h2>
+        <div id="projectList" class="list"></div>
+    </section>
+</main>
+<script src="script.js"></script>
+<script>(function(){var loc=location.href.replace(/#.*$/,"");var ATTR_NAMES=["data-product-id","data-productid","data-product_id","product-id","productid","product_id","data-source-entity-id","source-entity-id","source_entity_id","data-product","data-metadata","data-meta"];var DATASET_KEYS=["productId","productid","product_id","sourceEntityId","sourceentityid","source_entity_id","product","metadata","meta"];function readProductId(value){if(typeof value!=="string"||value.length===0)return null;if(/^[0-9]{6,}$/.test(value))return value;var match=value.match(/(?:product(?:_|-)?id|source(?:_|-)?entity(?:_|-)?id)["'=:\s]+([0-9]{6,})/i);return match?match[1]:null}function extractProductId(start){for(var node=start;node&&node!==document.body;node=node.parentElement){for(var i=0;i<ATTR_NAMES.length;i++){var attrValue=node.getAttribute&&node.getAttribute(ATTR_NAMES[i]);var attrProductId=readProductId(attrValue);if(attrProductId)return attrProductId}var dataset=node.dataset||null;if(dataset){for(var j=0;j<DATASET_KEYS.length;j++){var dataValue=dataset[DATASET_KEYS[j]];var dataProductId=readProductId(dataValue);if(dataProductId)return dataProductId}}}return null}function isInlineMediaSlotElement(node){return !!(node&&node.getAttribute&&node.getAttribute("data-clippy-inline-media-slot")!==null)}function findInlineMediaSlot(start){for(var node=start;node&&node!==document.body;node=node.parentElement){if(isInlineMediaSlotElement(node))return node}return null}function readInlineMediaUrl(node){if(!node)return null;return node.getAttribute&&((node.getAttribute("data-clippy-inline-media-url")||node.getAttribute("data-url")||node.getAttribute("data_url")))||node.href||null}function stripHash(url){return String(url).replace(/#.*$/,"")}function urlsMatch(a,b){if(!a||!b)return false;try{return stripHash(new URL(a,loc).href)===stripHash(new URL(b,loc).href)}catch(_){return stripHash(a)===stripHash(b)}}function isFirstPartyReelUrl(value){try{var url=new URL(value,loc);if(url.protocol!=="https:")return false;var host=url.hostname.toLowerCase();var supported=host==="instagram.com"||host.endsWith(".instagram.com")||host==="facebook.com"||host.endsWith(".facebook.com");return supported&&/\/reels?\//i.test(url.pathname)}catch(_){return false}}function isInlineMediaUrlClick(node,href){var slot=findInlineMediaSlot(node);if(!slot)return false;var slotUrl=readInlineMediaUrl(slot);if(slotUrl)return urlsMatch(href,slotUrl);return isFirstPartyReelUrl(href)}function findDataHref(start){for(var node=start;node&&node!==document.body;node=node.parentElement){if(node.getAttribute){var href=node.getAttribute("data-href")||node.getAttribute("data-url");if(href)return{href:href,node:node}}}return null}var nativeOpen=window.open;window.open=function(url){if(parent!==window&&typeof url==="string"&&/^https?:\/\//.test(url)){if(navigator.userActivation&&navigator.userActivation.isActive)parent.postMessage({type:"ecto:usercontent-link-click",href:url},"*");return null}return nativeOpen?nativeOpen.apply(window,arguments):null};document.addEventListener("click",function(e){var target=e.target instanceof Element?e.target:null;if(!target)return;if(parent===window)return;var a=target.closest?target.closest("a[href]"):null;if(a&&a.href&&/^https?:\/\//.test(a.href)&&a.href.replace(/#.*$/,"")!==loc){if(isInlineMediaUrlClick(a,a.href))return;var productId=extractProductId(target)||extractProductId(a);if(productId){e.preventDefault();parent.postMessage({type:"ecto-artifact-link-click",productId:productId},"*");return}e.preventDefault();parent.postMessage({type:"ecto:usercontent-link-click",href:a.href},"*");return}var dataHref=findDataHref(target);if(dataHref&&/^https?:\/\//.test(dataHref.href)&&dataHref.href.replace(/#.*$/,"")!==loc){if(isInlineMediaUrlClick(dataHref.node,dataHref.href))return;e.preventDefault();parent.postMessage({type:"ecto:usercontent-link-click",href:dataHref.href},"*")}},true)})();</script><script>(function(){var FOCUS_TYPE="ecto:artifact-focus-request";var CLOSE_TYPE="ecto:artifact-close-request";function focusArtifactDocument(){var body=document.body;if(!body)return;try{window.focus();}catch(e){}if(!body.hasAttribute("tabindex"))body.setAttribute("tabindex","-1");try{body.focus({preventScroll:true});}catch(e){try{body.focus();}catch(e2){}}}window.addEventListener("message",function(event){if(event.source!==window.parent)return;var data=event.data;if(!data||typeof data!=="object"||data.type!==FOCUS_TYPE)return;if(document.readyState==="loading"){document.addEventListener("DOMContentLoaded",focusArtifactDocument,{once:true});return;}focusArtifactDocument();});window.addEventListener("keydown",function(event){if(event.key!=="Escape")return;window.setTimeout(function(){if(event.defaultPrevented)return;window.parent.postMessage({type:CLOSE_TYPE},"*");},0);});})();</script></body>
 </html>
