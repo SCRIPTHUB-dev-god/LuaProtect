@@ -1,0 +1,4 @@
+{
+  "name": "loader.lua",
+  "content": "loadstring(game:HttpGet(\"{{origin}}/\"))()"
+}
