@@ -5,55 +5,43 @@
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>luau-pro</title>
   <link rel="stylesheet" href="style.css">
+  <script src="script.js" defer></script>
 </head>
 <body>
   <main class="shell">
     <header class="topbar">
-      <div class="brand">luau-pro</div>
-      <div class="domain">luau-pro.vercel.app</div>
+      <div>
+        <h1>luau-pro</h1>
+        <p>Loader</p>
+      </div>
     </header>
 
-    <section class="toolbar" aria-label="Loader tools">
-      <label class="search-box">
-        <svg viewBox="0 0 24 24" aria-hidden="true">
-          <circle cx="11" cy="11" r="7"></circle>
-          <path d="m20 20-3.5-3.5"></path>
-        </svg>
-        <input id="searchInput" type="search" placeholder="Search loaders" autocomplete="off">
-      </label>
-      <button id="openBuildButton" class="add-button" type="button" aria-label="Build loader">+</button>
+    <section class="search-row" aria-label="Search loaders">
+      <input id="searchInput" type="search" placeholder="Search loader name or id" autocomplete="off">
+      <button id="addButton" class="add-button" type="button" aria-label="Build loader">+</button>
     </section>
 
-    <p id="statusText" class="status">Loading loaders...</p>
-    <section id="loaderList" class="loader-list" aria-live="polite"></section>
-    <section id="emptyState" class="empty" hidden>No loaders yet. Click + to build one.</section>
-  </main>
+    <p id="statusText" class="status" role="status"></p>
 
-  <section id="buildPage" class="build-page" hidden aria-labelledby="buildTitle">
-    <div class="build-shell">
-      <div class="build-head">
-        <button id="closeBuildButton" class="ghost-button" type="button">Back</button>
-        <h1 id="buildTitle">Build Loader</h1>
-        <div class="build-head-spacer"></div>
+    <section id="buildPage" class="panel" hidden>
+      <h2>Build Loader</h2>
+
+      <label for="loaderName">Loader name</label>
+      <input id="loaderName" type="text" placeholder="Loader name" autocomplete="off">
+
+      <label for="mainSource">main.lua</label>
+      <textarea id="mainSource" placeholder="-- main.lua" spellcheck="false"></textarea>
+
+      <p id="buildError" class="error" role="alert"></p>
+
+      <div class="actions">
+        <button id="cancelBuild" class="button secondary" type="button">Cancel</button>
+        <button id="publishButton" class="button primary" type="button">Publish</button>
       </div>
+    </section>
 
-      <form id="buildForm" class="build-form">
-        <label class="field">
-          <span>Loader name</span>
-          <input id="loaderNameInput" type="text" maxlength="80" placeholder="darxz main" autocomplete="off" required>
-        </label>
-
-        <label class="field field-grow">
-          <span>main.lua</span>
-          <textarea id="mainLuaInput" placeholder='print("hello")' spellcheck="false" required></textarea>
-        </label>
-
-        <p id="buildError" class="error" hidden></p>
-        <button id="publishButton" class="publish-button" type="submit">Publish</button>
-      </form>
-    </div>
-  </section>
-
-  <script src="script.js"></script>
+    <section id="loaderList" class="loader-list" aria-label="Loaders"></section>
+    <p id="emptyState" class="empty" hidden>No loader yet.</p>
+  </main>
 </body>
 </html>
