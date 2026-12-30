@@ -1,13 +1,13 @@
 {
-  "name": "lua-loader-protection",
+  "name": "vauth",
   "version": "1.0.0",
   "private": true,
   "type": "module",
-  "description": "Vercel edge middleware protecting the stage1/main Lua loader endpoints.",
+  "description": "Multi-tenant token gateway protecting Luau script payloads on Vercel Edge Middleware.",
   "scripts": {
     "dev": "vercel dev",
     "deploy": "vercel --prod",
-    "decode": "node tools/decode-stage.js"
+    "issue": "node tools/issue-keys.js"
   },
   "dependencies": {
     "@vercel/functions": "^2.0.0"
