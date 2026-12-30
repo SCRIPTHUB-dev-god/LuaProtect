@@ -1,15 +1,20 @@
 // /files/v1/{id}.lua
 // Browser + proId -> loader page
-// Executor + proId -> proA.lua
-// Executor + mainId + one-time token -> main.lua
-import { consumeMainToken, getLoaderSource, listLoaders } from "./_store.js";
+// Executor + proId -> proA.lua, tanpa token dan tanpa kunci decrypt
+// Executor + mainId + token unlock -> main terenkripsi + watermark per key
+import { consumeUnlockUse, getLoaderSource, listLoaders } from "./_store.js";
 import {
+  encryptSource,
   escapeHtml,
+  isBlockedBotRequest,
   isBrowserRequest,
-  mainTokenUseKey,
+  minuteKeyForUnlock,
   proASource,
   publicLoader,
   setNoStore,
+  unlockTokenUseKey,
+  verifyUnlockToken,
+  watermarkSource,
 } from "./_shared.js";
 
 function requestUrl(req) {
@@ -105,6 +110,7 @@ function loaderPage(loader) {
     item.name,
     `<h1>${escapeHtml(item.name)}</h1>
 <p>ID ${escapeHtml(item.id)}</p>
+<p>Key required. Set getgenv().key before loadstring.</p>
 <textarea id="loadstring" readonly>${escapeHtml(item.loadstring)}</textarea>
 <button id="copy" type="button">Copy loadstring</button>
 <script>
@@ -143,20 +149,43 @@ export default async function handler(req, res) {
     const proLoader = loaders.find((loader) => loader.proId === id);
     if (proLoader) {
       if (browser) return sendHtml(res, 200, loaderPage(proLoader));
+      if (isBlockedBotRequest(req)) {
+        return sendText(res, 403, "-- PROTECTION_BLOCKED\n");
+      }
       return sendText(res, 200, proASource(proLoader));
     }
 
     const mainLoader = loaders.find((loader) => loader.mainId === id);
     if (mainLoader) {
       if (browser) return sendHtml(res, 403, blockedPage());
-      const useKey = mainTokenUseKey(mainLoader, requestedToken(req));
-      if (!useKey || !(await consumeMainToken(useKey))) {
+      if (isBlockedBotRequest(req)) {
+        return sendText(res, 403, "-- PROTECTION_BLOCKED\n");
+      }
+
+      const token = requestedToken(req);
+      const parsedToken = verifyUnlockToken(mainLoader, token);
+      const keyStillActive =
+        parsedToken &&
+        Array.isArray(mainLoader.keys) &&
+        mainLoader.keys.some((record) => record.id === parsedToken.keyId);
+      if (!parsedToken || !keyStillActive) {
+        return sendText(res, 403, "-- PROTECTION_BLOCKED\n");
+      }
+
+      const useKey = unlockTokenUseKey(mainLoader, token, "cipher");
+      if (!useKey || !(await consumeUnlockUse(useKey))) {
         return sendText(res, 403, "-- PROTECTION_BLOCKED\n");
       }
 
       const source = await getLoaderSource(mainLoader);
       if (source === null) return sendText(res, 404, "-- main.lua not found\n");
-      return sendText(res, 200, source);
+
+      const watermarked = watermarkSource(source, parsedToken.keyId);
+      const encrypted = encryptSource(
+        watermarked,
+        minuteKeyForUnlock(mainLoader, parsedToken)
+      );
+      return sendText(res, 200, encrypted + "\n");
     }
 
     const legacyLoader = loaders.find(
@@ -164,9 +193,11 @@ export default async function handler(req, res) {
     );
     if (legacyLoader) {
       if (browser) return sendHtml(res, 200, loaderPage(legacyLoader));
-      const source = await getLoaderSource(legacyLoader);
-      if (source === null) return sendText(res, 404, "-- main.lua not found\n");
-      return sendText(res, 200, source);
+      return sendText(
+        res,
+        403,
+        "-- PROTECTION_BLOCKED loader lama belum punya key, publish ulang\n"
+      );
     }
 
     if (browser) {
