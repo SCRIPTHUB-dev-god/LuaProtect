@@ -1,5 +1,5 @@
 // Shared server helpers for the loader API and file route.
-import { createHmac, randomBytes, timingSafeEqual } from "node:crypto";
+import { createHash, createHmac, randomBytes, timingSafeEqual } from "node:crypto";
 
 export const SITE_URL = "https://luau-pro.vercel.app";
 
@@ -91,30 +91,41 @@ function protectionSecret() {
   );
 }
 
-function signMainToken(loader, expiry) {
+function signMainToken(loader, expiry, tokenId) {
   return createHmac("sha256", protectionSecret())
-    .update(loader.proId + "." + loader.mainId + "." + expiry)
+    .update(loader.proId + "." + loader.mainId + "." + expiry + "." + tokenId)
     .digest("base64url");
 }
 
-export function createMainToken(loader, ttlSeconds = 120) {
+// Token main cuma hidup 30 detik dan cuma bisa dipakai sekali.
+// URL yang ke-log sesudah dipakai proA langsung hangus.
+export function createMainToken(loader, ttlSeconds = 30) {
   const expiry = Math.floor(Date.now() / 1000) + ttlSeconds;
-  return expiry + "." + signMainToken(loader, expiry);
+  const tokenId = randomBytes(15).toString("base64url");
+  return expiry + "." + tokenId + "." + signMainToken(loader, expiry, tokenId);
 }
 
 export function verifyMainToken(loader, token) {
-  const [expiryText, signature] = String(token || "").split(".");
+  const [expiryText, tokenId, signature] = String(token || "").split(".");
   const expiry = Number(expiryText);
-  if (!Number.isInteger(expiry) || !signature) return false;
+  if (!Number.isInteger(expiry) || !tokenId || !signature) return false;
   if (expiry < Math.floor(Date.now() / 1000)) return false;
 
-  const expected = signMainToken(loader, expiry);
+  const expected = signMainToken(loader, expiry, tokenId);
   const givenBuffer = Buffer.from(signature);
   const expectedBuffer = Buffer.from(expected);
   return (
     givenBuffer.length === expectedBuffer.length &&
     timingSafeEqual(givenBuffer, expectedBuffer)
   );
+}
+
+// Kunci buat nandain token sudah dipakai, tanpa nyimpen token aslinya.
+export function mainTokenUseKey(loader, token) {
+  if (!verifyMainToken(loader, token)) return null;
+  return createHash("sha256")
+    .update(loader.proId + "." + loader.mainId + "." + token)
+    .digest("hex");
 }
 
 export function mainUrlFor(loader) {
@@ -128,7 +139,7 @@ export function mainUrlFor(loader) {
 }
 
 // proA.lua is generated per loader because every loader has a different
-// proId, mainId, and short-lived main token.
+// proId, mainId, and one-time main token.
 export function proASource(loader) {
   const mainUrl = mainUrlFor(loader);
   return [
