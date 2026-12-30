@@ -1,5 +1,5 @@
 // GET /api/loaders -> list published loaders for index.html
-// POST /api/loaders -> publish { name, source }, key user cuma keluar di response ini
+// POST /api/loaders -> publish { name, source }
 // DELETE /api/loaders?id={proId} -> delete loader, proA system, and main.lua
 import { createLoader, deleteLoader, listLoaders } from "./_store.js";
 import {
@@ -25,12 +25,7 @@ export default async function handler(req, res) {
         source: body.source ?? body.main ?? body.mainLua ?? "",
       });
       const item = publicLoader(loader);
-      return res.status(201).json({
-        loader: item,
-        ...item,
-        userKey: loader.userKey,
-        key: loader.userKey,
-      });
+      return res.status(201).json({ loader: item, ...item });
     }
 
     if (req.method === "DELETE") {
