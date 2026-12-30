@@ -1,140 +1,212 @@
-// Storage system: metadata and source are separate private blobs.
-// loaders/{id}/meta.json is written last and acts as the publish marker.
-// loaders/{id}/main.lua contains the exact raw source.
+// Storage for published loaders in Vercel Blob.
+import { del, get, list, put } from "@vercel/blob";
+import { randomBytes } from "node:crypto";
+import { proIdForNumber, sequenceForNumber } from "./_shared.js";
 
-import { get, list, put } from "@vercel/blob";
-import { slugify } from "./_shared.js";
-
-const PREFIX = "loaders/";
-const ACCESS = process.env.BLOB_ACCESS === "public" ? "public" : "private";
-const ID_PATTERN = /^[a-z0-9]+(?:-[a-z0-9]+)*$/;
+function blobAccess() {
+  return process.env.BLOB_ACCESS === "public" ? "public" : "private";
+}
 
 function assertStorage() {
-  if (!process.env.BLOB_READ_WRITE_TOKEN && !process.env.BLOB_STORE_ID) {
+  if (!process.env.BLOB_STORE_ID && !process.env.BLOB_READ_WRITE_TOKEN) {
     const error = new Error(
-      "Storage belum kehubung. Buat Vercel Blob Private store, connect ke project ini, lalu redeploy."
+      "Storage belum kehubung. Connect Blob Private ke project ini, terus redeploy."
     );
-    error.code = "STORAGE_NOT_CONNECTED";
+    error.statusCode = 500;
     throw error;
   }
 }
 
-async function readText(pathname) {
-  assertStorage();
-  const result = await get(pathname, {
-    access: ACCESS,
-    useCache: false,
-  });
+async function streamToText(stream) {
+  if (typeof stream === "string") return stream;
 
-  if (!result || !result.stream) {
-    return null;
-  }
-
-  if (typeof result.stream.getReader === "function") {
-    const reader = result.stream.getReader();
+  if (typeof stream.getReader === "function") {
+    const reader = stream.getReader();
     const decoder = new TextDecoder();
     let text = "";
     while (true) {
       const { done, value } = await reader.read();
-      if (done) {
-        break;
-      }
+      if (done) break;
       text += decoder.decode(value, { stream: true });
     }
     return text + decoder.decode();
   }
 
-  let text = "";
-  for await (const chunk of result.stream) {
-    text += Buffer.isBuffer(chunk) ? chunk.toString("utf8") : String(chunk);
+  const chunks = [];
+  for await (const chunk of stream) {
+    chunks.push(Buffer.isBuffer(chunk) ? chunk : Buffer.from(String(chunk)));
   }
-  return text;
+  return Buffer.concat(chunks).toString("utf8");
 }
 
-export async function getLoaderMeta(id) {
-  if (!ID_PATTERN.test(String(id || ""))) {
-    return null;
-  }
-  const text = await readText(PREFIX + id + "/meta.json");
-  return text ? JSON.parse(text) : null;
+async function readText(pathname) {
+  const result = await get(pathname, {
+    access: blobAccess(),
+    useCache: false,
+  });
+  if (!result || result.statusCode === 404 || !result.stream) return null;
+  return streamToText(result.stream);
 }
 
-export async function getLoaderSource(id) {
-  if (!ID_PATTERN.test(String(id || ""))) {
-    return null;
-  }
-  return readText(PREFIX + id + "/main.lua");
+async function listAll(prefix) {
+  const blobs = [];
+  let cursor;
+
+  do {
+    const page = await list({ prefix, limit: 1000, cursor });
+    blobs.push(...page.blobs);
+    cursor = page.hasMore ? page.cursor : undefined;
+  } while (cursor);
+
+  return blobs;
+}
+
+function normalizeLoader(meta, pathname) {
+  const folderId = pathname.split("/")[1] || meta.id;
+  return {
+    ...meta,
+    id: meta.proId || meta.id || folderId,
+    proId: meta.proId || null,
+    mainId: meta.mainId || null,
+    loaderNumber: meta.loaderNumber || null,
+    sequence: meta.sequence || null,
+    sourcePath: meta.sourcePath || "loaders/" + folderId + "/main.lua",
+  };
 }
 
 export async function listLoaders() {
   assertStorage();
 
-  const blobs = [];
-  let cursor;
-  do {
-    const result = await list({
-      prefix: PREFIX,
-      limit: 1000,
-      cursor,
-    });
-    blobs.push(...result.blobs);
-    cursor = result.cursor;
-  } while (cursor);
+  const blobs = await listAll("loaders/");
+  const metaBlobs = blobs.filter((blob) => blob.pathname.endsWith("/meta.json"));
+  const loaders = [];
 
-  const metaPaths = blobs
-    .map((blob) => blob.pathname)
-    .filter((pathname) => pathname.endsWith("/meta.json"));
+  for (const blob of metaBlobs) {
+    const text = await readText(blob.pathname);
+    if (!text) continue;
+    try {
+      loaders.push(normalizeLoader(JSON.parse(text), blob.pathname));
+    } catch {
+      // Skip a broken meta file instead of breaking the whole list.
+    }
+  }
 
-  const loaders = await Promise.all(
-    metaPaths.map(async (pathname) => {
-      try {
-        const text = await readText(pathname);
-        return text ? JSON.parse(text) : null;
-      } catch {
-        return null;
-      }
-    })
-  );
-
-  return loaders
-    .filter(Boolean)
-    .sort((a, b) => String(b.createdAt).localeCompare(String(a.createdAt)));
+  return loaders.sort((a, b) => {
+    const byDate = String(b.createdAt || "").localeCompare(String(a.createdAt || ""));
+    if (byDate !== 0) return byDate;
+    return Number(b.loaderNumber || 0) - Number(a.loaderNumber || 0);
+  });
 }
 
 export async function createLoader({ name, source }) {
   assertStorage();
 
-  const baseId = slugify(name);
+  const cleanName = String(name || "").trim();
+  const cleanSource = String(source || "");
 
-  for (let attempt = 1; attempt <= 100; attempt += 1) {
-    const id = attempt === 1 ? baseId : baseId + "-" + attempt;
-    const existing = await getLoaderMeta(id);
-    if (existing) {
-      continue;
+  if (!cleanName) {
+    const error = new Error("Loader name is required.");
+    error.statusCode = 400;
+    throw error;
+  }
+  if (!cleanSource.trim()) {
+    const error = new Error("main.lua is required.");
+    error.statusCode = 400;
+    throw error;
+  }
+
+  const existing = await listLoaders();
+  const legacyCount = existing.filter((loader) => !loader.loaderNumber).length;
+  let nextNumber =
+    Math.max(
+      legacyCount,
+      ...existing.map((loader) => Number(loader.loaderNumber || 0))
+    ) + 1;
+
+  for (let attempt = 0; attempt < 20; attempt += 1) {
+    const loaderNumber = nextNumber;
+    const sequence = sequenceForNumber(loaderNumber);
+    const proId = proIdForNumber(loaderNumber);
+
+    let mainId = randomBytes(12).toString("hex");
+    while (
+      mainId === proId ||
+      existing.some((loader) => loader.mainId === mainId || loader.proId === mainId)
+    ) {
+      mainId = randomBytes(12).toString("hex");
     }
 
-    const meta = {
-      id,
-      name,
+    const sourcePath = "loaders/" + proId + "/main-" + mainId + ".lua";
+    const metaPath = "loaders/" + proId + "/meta.json";
+    const loader = {
+      version: 2,
+      id: proId,
+      proId,
+      mainId,
+      loaderNumber,
+      sequence,
+      name: cleanName,
+      proFile: "proA.lua",
+      mainFile: "main.lua",
+      sourcePath,
       createdAt: new Date().toISOString(),
     };
 
-    await put(PREFIX + id + "/main.lua", source, {
-      access: ACCESS,
-      addRandomSuffix: false,
-      allowOverwrite: true,
-      contentType: "text/plain; charset=utf-8",
-    });
+    let sourceWritten = false;
+    try {
+      await put(sourcePath, cleanSource, {
+        access: blobAccess(),
+        allowOverwrite: false,
+        contentType: "text/plain; charset=utf-8",
+      });
+      sourceWritten = true;
 
-    await put(PREFIX + id + "/meta.json", JSON.stringify(meta), {
-      access: ACCESS,
-      addRandomSuffix: false,
-      allowOverwrite: false,
-      contentType: "application/json",
-    });
+      await put(metaPath, JSON.stringify(loader, null, 2), {
+        access: blobAccess(),
+        allowOverwrite: false,
+        contentType: "application/json; charset=utf-8",
+      });
 
-    return meta;
+      return loader;
+    } catch (error) {
+      if (sourceWritten) {
+        await del(sourcePath).catch(() => {});
+      }
+
+      const message = String(error?.message || error);
+      if (/already exists|allowOverwrite|precondition/i.test(message)) {
+        nextNumber += 1;
+        continue;
+      }
+      throw error;
+    }
   }
 
-  throw new Error("Loader id is already used too many times. Use another loader name.");
+  const error = new Error("Could not allocate a new loader id. Try Publish again.");
+  error.statusCode = 409;
+  throw error;
+}
+
+export async function getLoaderByProId(proId) {
+  const loaders = await listLoaders();
+  return loaders.find((loader) => loader.proId === proId) || null;
+}
+
+export async function getLoaderByMainId(mainId) {
+  const loaders = await listLoaders();
+  return loaders.find((loader) => loader.mainId === mainId) || null;
+}
+
+export async function getLoader(id) {
+  const loaders = await listLoaders();
+  return (
+    loaders.find((loader) => loader.proId === id) ||
+    loaders.find((loader) => !loader.proId && loader.id === id) ||
+    null
+  );
+}
+
+export async function getLoaderSource(loader) {
+  assertStorage();
+  return readText(loader.sourcePath);
 }
