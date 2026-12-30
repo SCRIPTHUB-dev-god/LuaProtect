@@ -13,6 +13,22 @@ const statusText = document.getElementById("statusText");
 let loaders = [];
 let publishing = false;
 
+function refreshIcons() {
+  if (window.lucide && typeof window.lucide.createIcons === "function") {
+    window.lucide.createIcons();
+  }
+}
+
+function setButtonContent(button, icon, text) {
+  button.replaceChildren();
+  const iconElement = document.createElement("i");
+  iconElement.setAttribute("data-lucide", icon);
+  const label = document.createElement("span");
+  label.textContent = text;
+  button.append(iconElement, label);
+  refreshIcons();
+}
+
 function loadstringFor(loader) {
   if (loader.loadstring) return loader.loadstring;
   return 'loadstring(game:HttpGet("https://luau-pro.vercel.app/files/v1/' + loader.id + '.lua"))()';
@@ -41,7 +57,12 @@ function renderLoaders() {
 
   loaderList.replaceChildren();
   emptyState.hidden = visible.length !== 0;
-  emptyState.textContent = loaders.length ? "No loader found." : "No loader yet.";
+  emptyState.replaceChildren();
+  const emptyIcon = document.createElement("i");
+  emptyIcon.setAttribute("data-lucide", "package-open");
+  const emptyText = document.createElement("span");
+  emptyText.textContent = loaders.length ? "No loader found." : "No loader yet.";
+  emptyState.append(emptyIcon, emptyText);
 
   for (const loader of visible) {
     const card = document.createElement("article");
@@ -65,12 +86,12 @@ function renderLoaders() {
     const copyButton = document.createElement("button");
     copyButton.className = "button copy-button";
     copyButton.type = "button";
-    copyButton.textContent = "Copy";
+    setButtonContent(copyButton, "copy", "Copy");
 
     const deleteButton = document.createElement("button");
     deleteButton.className = "button delete-button";
     deleteButton.type = "button";
-    deleteButton.textContent = "Delete";
+    setButtonContent(deleteButton, "trash-2", "Delete");
 
     copyButton.addEventListener("click", async () => {
       try {
@@ -79,9 +100,9 @@ function renderLoaders() {
         output.select();
         document.execCommand("copy");
       }
-      copyButton.textContent = "Copied";
+      setButtonContent(copyButton, "check", "Copied");
       setTimeout(() => {
-        copyButton.textContent = "Copy";
+        setButtonContent(copyButton, "copy", "Copy");
       }, 1400);
     });
 
@@ -108,7 +129,7 @@ function renderLoaders() {
       } catch (error) {
         copyButton.disabled = false;
         deleteButton.disabled = false;
-        deleteButton.textContent = "Delete";
+        setButtonContent(deleteButton, "trash-2", "Delete");
         setStatus(error.message);
       }
     });
@@ -117,6 +138,8 @@ function renderLoaders() {
     card.append(title, id, output, actions);
     loaderList.append(card);
   }
+
+  refreshIcons();
 }
 
 async function loadLoaders() {
@@ -137,6 +160,7 @@ async function loadLoaders() {
 function openBuildPage() {
   buildPage.hidden = false;
   buildError.textContent = "";
+  refreshIcons();
   loaderName.focus();
 }
 
@@ -187,7 +211,7 @@ async function publishLoader() {
   } finally {
     publishing = false;
     publishButton.disabled = false;
-    publishButton.textContent = "Publish";
+    setButtonContent(publishButton, "rocket", "Publish");
   }
 }
 
@@ -196,4 +220,5 @@ addButton.addEventListener("click", openBuildPage);
 cancelBuild.addEventListener("click", closeBuildPage);
 publishButton.addEventListener("click", publishLoader);
 
+refreshIcons();
 loadLoaders();
