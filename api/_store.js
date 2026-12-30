@@ -1,6 +1,6 @@
 // Storage for published loaders in Vercel Blob.
 import { del, get, list, put } from "@vercel/blob";
-import { generateUserKey, hashUserKey, inviteId } from "./_shared.js";
+import { inviteId } from "./_shared.js";
 
 function blobAccess() {
   return process.env.BLOB_ACCESS === "public" ? "public" : "private";
@@ -67,7 +67,6 @@ function normalizeLoader(meta, pathname) {
     id: meta.proId || meta.id || folderId,
     proId: meta.proId || null,
     mainId: meta.mainId || null,
-    keys: Array.isArray(meta.keys) ? meta.keys : [],
     sourcePath: meta.sourcePath || "loaders/" + folderId + "/main.lua",
   };
 }
@@ -123,20 +122,10 @@ export async function createLoader({ name, source }) {
     let mainId = inviteId(20);
     while (mainId === proId || usedIds.has(mainId)) mainId = inviteId(20);
 
-    // Key user dibuat pas publish dan cuma dikembalikan sekali ke
-    // response publish. Meta cuma simpan id key dan hash-nya.
-    const userKey = generateUserKey();
-    const keyRecord = {
-      id: inviteId(12),
-      hash: hashUserKey(proId, userKey),
-      label: "default",
-      createdAt: new Date().toISOString(),
-    };
-
     const sourcePath = "loaders/" + proId + "/main-" + mainId + ".lua";
     const metaPath = "loaders/" + proId + "/meta.json";
     const loader = {
-      version: 4,
+      version: 5,
       id: proId,
       proId,
       mainId,
@@ -144,7 +133,6 @@ export async function createLoader({ name, source }) {
       proFile: "proA.lua",
       mainFile: "main.lua",
       sourcePath,
-      keys: [keyRecord],
       createdAt: new Date().toISOString(),
     };
 
@@ -163,7 +151,7 @@ export async function createLoader({ name, source }) {
         contentType: "application/json; charset=utf-8",
       });
 
-      return { ...loader, userKey };
+      return loader;
     } catch (error) {
       if (sourceWritten) {
         await del(sourcePath).catch(() => {});
