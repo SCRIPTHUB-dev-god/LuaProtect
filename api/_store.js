@@ -201,6 +201,116 @@ export async function deleteLoader(id) {
   return loader;
 }
 
+// Edit loader: ganti nama, ganti isi main.lua, atau ganti proId jadi
+// custom ID. Source lama tidak pernah dikirim ke browser dari sini.
+export async function updateLoader(id, { name, source, customId } = {}) {
+  assertStorage();
+
+  const loaders = await listLoaders();
+  const loader =
+    loaders.find((item) => item.proId === id) ||
+    loaders.find((item) => !item.proId && item.id === id) ||
+    null;
+
+  if (!loader) {
+    const error = new Error("Loader not found.");
+    error.statusCode = 404;
+    throw error;
+  }
+  if (!loader.proId || !loader.mainId) {
+    const error = new Error("Loader format lama, publish ulang dulu.");
+    error.statusCode = 400;
+    throw error;
+  }
+
+  const cleanName = name === undefined ? loader.name : String(name || "").trim();
+  if (!cleanName) {
+    const error = new Error("Loader name is required.");
+    error.statusCode = 400;
+    throw error;
+  }
+
+  const nextProId =
+    customId === undefined || customId === null || String(customId).trim() === ""
+      ? loader.proId
+      : String(customId).trim();
+  if (!/^[A-Za-z0-9_-]{3,32}$/.test(nextProId)) {
+    const error = new Error("Custom ID cuma boleh 3-32 huruf, angka, - dan _.");
+    error.statusCode = 400;
+    throw error;
+  }
+  if (
+    nextProId !== loader.proId &&
+    (nextProId === loader.mainId ||
+      loaders.some(
+        (item) =>
+          item !== loader &&
+          [item.id, item.proId, item.mainId].filter(Boolean).includes(nextProId)
+      ))
+  ) {
+    const error = new Error("Custom ID sudah dipakai.");
+    error.statusCode = 409;
+    throw error;
+  }
+
+  const hasNewSource = typeof source === "string" && source.trim() !== "";
+  const sourceText = hasNewSource ? source : await readText(loader.sourcePath);
+  if (sourceText === null) {
+    const error = new Error("main.lua not found.");
+    error.statusCode = 404;
+    throw error;
+  }
+
+  const moving = nextProId !== loader.proId;
+  const nextSourcePath = "loaders/" + nextProId + "/main-" + loader.mainId + ".lua";
+  const nextMetaPath = "loaders/" + nextProId + "/meta.json";
+  const { keys, ...loaderWithoutKeys } = loader;
+  const updated = {
+    ...loaderWithoutKeys,
+    version: 5,
+    id: nextProId,
+    proId: nextProId,
+    name: cleanName,
+    sourcePath: nextSourcePath,
+    updatedAt: new Date().toISOString(),
+  };
+
+  try {
+    await put(nextSourcePath, sourceText, {
+      access: blobAccess(),
+      allowOverwrite: !moving,
+      contentType: "text/plain; charset=utf-8",
+    });
+  } catch (error) {
+    const message = String(error?.message || error);
+    if (moving && /already exists|allowOverwrite|precondition/i.test(message)) {
+      const conflict = new Error("Custom ID sudah dipakai.");
+      conflict.statusCode = 409;
+      throw conflict;
+    }
+    throw error;
+  }
+
+  try {
+    await put(nextMetaPath, JSON.stringify(updated, null, 2), {
+      access: blobAccess(),
+      allowOverwrite: !moving,
+      contentType: "application/json; charset=utf-8",
+    });
+  } catch (error) {
+    if (moving) await del(nextSourcePath).catch(() => {});
+    throw error;
+  }
+
+  if (moving) {
+    const oldBlobs = await listAll("loaders/" + loader.proId + "/");
+    const oldPathnames = oldBlobs.map((blob) => blob.pathname);
+    if (oldPathnames.length) await del(oldPathnames);
+  }
+
+  return updated;
+}
+
 // Tanda sekali pakai buat token unlock. Pemakaian pertama nulis tanda
 // di storage, pemakaian kedua dengan tanda yang sama ditolak.
 export async function consumeUnlockUse(useKey) {
