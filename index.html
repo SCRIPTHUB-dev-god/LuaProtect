@@ -5,43 +5,104 @@
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>luau-pro</title>
   <link rel="stylesheet" href="style.css">
-  <script src="script.js" defer></script>
 </head>
 <body>
-  <main class="shell">
-    <header class="topbar">
-      <div>
-        <h1>luau-pro</h1>
-        <p>Loader</p>
-      </div>
-    </header>
+  <div class="bg-orb orb-one" aria-hidden="true"></div>
+  <div class="bg-orb orb-two" aria-hidden="true"></div>
 
-    <section class="search-row" aria-label="Search loaders">
-      <input id="searchInput" type="search" placeholder="Search loader name or id" autocomplete="off">
-      <button id="addButton" class="add-button" type="button" aria-label="Build loader">+</button>
+  <header class="topbar glass">
+    <a class="brand" href="/">
+      <span class="brand-mark"><i data-lucide="layers"></i></span>
+      <span>
+        <strong>luau-pro</strong>
+        <small>Loader builder</small>
+      </span>
+    </a>
+    <span class="top-badge"><i data-lucide="zap"></i>Auto key</span>
+  </header>
+
+  <main class="shell">
+    <section class="hero glass">
+      <div>
+        <p class="eyebrow"><i data-lucide="sparkles"></i>Liquid glass UI</p>
+        <h1>Build loader, copy loadstring.</h1>
+        <p class="hero-text">Publish main.lua, proA jalan otomatis, user tinggal run loadstring-nya.</p>
+      </div>
+
+      <div class="hero-stats">
+        <div class="stat">
+          <i data-lucide="hash"></i>
+          <div>
+            <strong>20 digit</strong>
+            <span>ID loader</span>
+          </div>
+        </div>
+        <div class="stat">
+          <i data-lucide="timer"></i>
+          <div>
+            <strong>1 menit</strong>
+            <span>Key otomatis</span>
+          </div>
+        </div>
+        <div class="stat">
+          <i data-lucide="mouse-pointer-click"></i>
+          <div>
+            <strong>0 setting</strong>
+            <span>User tinggal run</span>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <section class="toolbar glass">
+      <label class="search-box">
+        <i data-lucide="search"></i>
+        <input id="searchInput" type="search" placeholder="Search loader name or ID" autocomplete="off">
+      </label>
+      <button id="addButton" class="add-button" type="button" aria-label="Build loader">
+        <i data-lucide="plus"></i>
+      </button>
     </section>
 
     <p id="statusText" class="status" role="status"></p>
-
-    <section id="buildPage" class="panel" hidden>
-      <h2>Build Loader</h2>
-
-      <label for="loaderName">Loader name</label>
-      <input id="loaderName" type="text" placeholder="Loader name" autocomplete="off">
-
-      <label for="mainSource">main.lua</label>
-      <textarea id="mainSource" placeholder="-- main.lua" spellcheck="false"></textarea>
-
-      <p id="buildError" class="error" role="alert"></p>
-
-      <div class="actions">
-        <button id="cancelBuild" class="button secondary" type="button">Cancel</button>
-        <button id="publishButton" class="button primary" type="button">Publish</button>
-      </div>
-    </section>
-
-    <section id="loaderList" class="loader-list" aria-label="Loaders"></section>
-    <p id="emptyState" class="empty" hidden>No loader yet.</p>
+    <section id="emptyState" class="empty glass" hidden></section>
+    <section id="loaderList" class="loader-list"></section>
   </main>
+
+  <section id="buildPage" class="build-overlay" hidden aria-labelledby="buildTitle">
+    <div class="build-sheet glass">
+      <div class="build-head">
+        <span class="build-icon"><i data-lucide="hammer"></i></span>
+        <div>
+          <h2 id="buildTitle">Build Loader</h2>
+          <p>Isi nama loader sama main.lua, terus publish.</p>
+        </div>
+      </div>
+
+      <div class="field">
+        <label for="loaderName"><i data-lucide="tag"></i>Loader name</label>
+        <input id="loaderName" type="text" placeholder="My loader" autocomplete="off">
+      </div>
+
+      <div class="field">
+        <label for="mainSource"><i data-lucide="file-code"></i>main.lua</label>
+        <textarea id="mainSource" spellcheck="false" placeholder="-- main.lua"></textarea>
+      </div>
+
+      <p id="buildError" class="build-error"></p>
+
+      <div class="build-actions">
+        <button id="cancelBuild" class="button ghost" type="button">
+          <i data-lucide="x"></i><span>Cancel</span>
+        </button>
+        <button id="publishButton" class="button primary" type="button">
+          <i data-lucide="rocket"></i><span>Publish</span>
+        </button>
+      </div>
+    </div>
+  </section>
+
+  <script src="https://unpkg.com/lucide@latest/dist/umd/lucide.min.js"></script>
+  <script src="script.js"></script>
 </body>
 </html>
