@@ -201,6 +201,24 @@ export async function deleteLoader(id) {
   return loader;
 }
 
+// Token main sekali pakai: pemakaian pertama nulis tanda di storage,
+// pemakaian kedua dengan token yang sama ditolak.
+export async function consumeMainToken(useKey) {
+  assertStorage();
+  try {
+    await put("used-tokens/" + useKey + ".json", JSON.stringify({ usedAt: new Date().toISOString() }), {
+      access: blobAccess(),
+      allowOverwrite: false,
+      contentType: "application/json; charset=utf-8",
+    });
+    return true;
+  } catch (error) {
+    const message = String(error?.message || error);
+    if (/already exists|allowOverwrite|precondition/i.test(message)) return false;
+    throw error;
+  }
+}
+
 export async function getLoaderByProId(proId) {
   const loaders = await listLoaders();
   return loaders.find((loader) => loader.proId === proId) || null;
