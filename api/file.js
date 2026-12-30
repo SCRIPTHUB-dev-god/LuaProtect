@@ -1,7 +1,7 @@
 // /files/v1/{id}.lua
 // Browser + proId -> loader page
 // Executor + proId -> proA.lua, tanpa token dan tanpa kunci decrypt
-// Executor + mainId + token unlock -> main terenkripsi + watermark per key
+// Executor + mainId + token unlock -> main terenkripsi + watermark per sesi
 import { consumeUnlockUse, getLoaderSource, listLoaders } from "./_store.js";
 import {
   encryptSource,
@@ -110,7 +110,7 @@ function loaderPage(loader) {
     item.name,
     `<h1>${escapeHtml(item.name)}</h1>
 <p>ID ${escapeHtml(item.id)}</p>
-<p>Key required. Set getgenv().key before loadstring.</p>
+<p>Copy loadstring, langsung run.</p>
 <textarea id="loadstring" readonly>${escapeHtml(item.loadstring)}</textarea>
 <button id="copy" type="button">Copy loadstring</button>
 <script>
@@ -164,11 +164,7 @@ export default async function handler(req, res) {
 
       const token = requestedToken(req);
       const parsedToken = verifyUnlockToken(mainLoader, token);
-      const keyStillActive =
-        parsedToken &&
-        Array.isArray(mainLoader.keys) &&
-        mainLoader.keys.some((record) => record.id === parsedToken.keyId);
-      if (!parsedToken || !keyStillActive) {
+      if (!parsedToken) {
         return sendText(res, 403, "-- PROTECTION_BLOCKED\n");
       }
 
@@ -196,7 +192,7 @@ export default async function handler(req, res) {
       return sendText(
         res,
         403,
-        "-- PROTECTION_BLOCKED loader lama belum punya key, publish ulang\n"
+        "-- PROTECTION_BLOCKED loader format lama, publish ulang\n"
       );
     }
 
