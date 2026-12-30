@@ -1,1 +1,0 @@
-print("[demo] payload executed via vauth")
