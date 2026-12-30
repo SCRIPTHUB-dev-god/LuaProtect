@@ -12,7 +12,7 @@
 
   <header class="topbar glass">
     <a class="brand" href="/">
-      <span class="brand-mark"><i data-lucide="layers"></i></span>
+      <span class="brand-mark"><img class="brand-logo" src="icon.png" alt="luau-pro logo"></span>
       <span>
         <strong>luau-pro</strong>
         <small>Loader builder</small>
@@ -22,38 +22,6 @@
   </header>
 
   <main class="shell">
-    <section class="hero glass">
-      <div>
-        <p class="eyebrow"><i data-lucide="sparkles"></i>Liquid glass UI</p>
-        <h1>Build loader, copy loadstring.</h1>
-        <p class="hero-text">Publish main.lua, proA jalan otomatis, user tinggal run loadstring-nya.</p>
-      </div>
-
-      <div class="hero-stats">
-        <div class="stat">
-          <i data-lucide="hash"></i>
-          <div>
-            <strong>20 digit</strong>
-            <span>ID loader</span>
-          </div>
-        </div>
-        <div class="stat">
-          <i data-lucide="timer"></i>
-          <div>
-            <strong>1 menit</strong>
-            <span>Key otomatis</span>
-          </div>
-        </div>
-        <div class="stat">
-          <i data-lucide="mouse-pointer-click"></i>
-          <div>
-            <strong>0 setting</strong>
-            <span>User tinggal run</span>
-          </div>
-        </div>
-      </div>
-    </section>
-
     <section class="toolbar glass">
       <label class="search-box">
         <i data-lucide="search"></i>
@@ -75,7 +43,7 @@
         <span class="build-icon"><i data-lucide="hammer"></i></span>
         <div>
           <h2 id="buildTitle">Build Loader</h2>
-          <p>Isi nama loader sama main.lua, terus publish.</p>
+          <p id="buildDescription">Isi nama loader sama main.lua, terus publish.</p>
         </div>
       </div>
 
@@ -97,6 +65,35 @@
         </button>
         <button id="publishButton" class="button primary" type="button">
           <i data-lucide="rocket"></i><span>Publish</span>
+        </button>
+      </div>
+    </div>
+  </section>
+
+  <section id="customIdPage" class="build-overlay" hidden aria-labelledby="customIdTitle">
+    <div class="build-sheet glass custom-sheet">
+      <div class="build-head">
+        <span class="build-icon"><i data-lucide="fingerprint"></i></span>
+        <div>
+          <h2 id="customIdTitle">Custom ID</h2>
+          <p>ID ini yang muncul di loadstring.</p>
+        </div>
+      </div>
+
+      <div class="field">
+        <label for="customIdInput"><i data-lucide="at-sign"></i>Custom ID</label>
+        <input id="customIdInput" type="text" placeholder="darxz-main" autocomplete="off">
+        <small class="field-hint">3-32 karakter, huruf, angka, - dan _ aja.</small>
+      </div>
+
+      <p id="customIdError" class="build-error"></p>
+
+      <div class="build-actions">
+        <button id="cancelCustomId" class="button ghost" type="button">
+          <i data-lucide="x"></i><span>Cancel</span>
+        </button>
+        <button id="saveCustomId" class="button primary" type="button">
+          <i data-lucide="save"></i><span>Save ID</span>
         </button>
       </div>
     </div>
