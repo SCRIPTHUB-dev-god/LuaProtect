@@ -1,7 +1,6 @@
 // Storage for published loaders in Vercel Blob.
 import { del, get, list, put } from "@vercel/blob";
-import { randomBytes } from "node:crypto";
-import { proIdForNumber, sequenceForNumber } from "./_shared.js";
+import { inviteId } from "./_shared.js";
 
 function blobAccess() {
   return process.env.BLOB_ACCESS === "public" ? "public" : "private";
@@ -68,8 +67,6 @@ function normalizeLoader(meta, pathname) {
     id: meta.proId || meta.id || folderId,
     proId: meta.proId || null,
     mainId: meta.mainId || null,
-    loaderNumber: meta.loaderNumber || null,
-    sequence: meta.sequence || null,
     sourcePath: meta.sourcePath || "loaders/" + folderId + "/main.lua",
   };
 }
@@ -91,11 +88,9 @@ export async function listLoaders() {
     }
   }
 
-  return loaders.sort((a, b) => {
-    const byDate = String(b.createdAt || "").localeCompare(String(a.createdAt || ""));
-    if (byDate !== 0) return byDate;
-    return Number(b.loaderNumber || 0) - Number(a.loaderNumber || 0);
-  });
+  return loaders.sort((a, b) =>
+    String(b.createdAt || "").localeCompare(String(a.createdAt || ""))
+  );
 }
 
 export async function createLoader({ name, source }) {
@@ -116,35 +111,24 @@ export async function createLoader({ name, source }) {
   }
 
   const existing = await listLoaders();
-  const legacyCount = existing.filter((loader) => !loader.loaderNumber).length;
-  let nextNumber =
-    Math.max(
-      legacyCount,
-      ...existing.map((loader) => Number(loader.loaderNumber || 0))
-    ) + 1;
+  const usedIds = new Set(
+    existing.flatMap((loader) => [loader.id, loader.proId, loader.mainId].filter(Boolean))
+  );
 
   for (let attempt = 0; attempt < 20; attempt += 1) {
-    const loaderNumber = nextNumber;
-    const sequence = sequenceForNumber(loaderNumber);
-    const proId = proIdForNumber(loaderNumber);
+    let proId = inviteId(20);
+    while (usedIds.has(proId)) proId = inviteId(20);
 
-    let mainId = randomBytes(12).toString("hex");
-    while (
-      mainId === proId ||
-      existing.some((loader) => loader.mainId === mainId || loader.proId === mainId)
-    ) {
-      mainId = randomBytes(12).toString("hex");
-    }
+    let mainId = inviteId(20);
+    while (mainId === proId || usedIds.has(mainId)) mainId = inviteId(20);
 
     const sourcePath = "loaders/" + proId + "/main-" + mainId + ".lua";
     const metaPath = "loaders/" + proId + "/meta.json";
     const loader = {
-      version: 2,
+      version: 3,
       id: proId,
       proId,
       mainId,
-      loaderNumber,
-      sequence,
       name: cleanName,
       proFile: "proA.lua",
       mainFile: "main.lua",
@@ -175,16 +159,46 @@ export async function createLoader({ name, source }) {
 
       const message = String(error?.message || error);
       if (/already exists|allowOverwrite|precondition/i.test(message)) {
-        nextNumber += 1;
         continue;
       }
       throw error;
     }
   }
 
-  const error = new Error("Could not allocate a new loader id. Try Publish again.");
+  const error = new Error("Could not allocate a new invite id. Try Publish again.");
   error.statusCode = 409;
   throw error;
+}
+
+export async function deleteLoader(id) {
+  assertStorage();
+
+  const loaders = await listLoaders();
+  const loader =
+    loaders.find((item) => item.proId === id) ||
+    loaders.find((item) => !item.proId && item.id === id) ||
+    null;
+
+  if (!loader) {
+    const error = new Error("Loader not found.");
+    error.statusCode = 404;
+    throw error;
+  }
+
+  const folderId = loader.proId || loader.id;
+  const blobs = await listAll("loaders/" + folderId + "/");
+  const pathnames = [
+    ...new Set(
+      [
+        ...blobs.map((blob) => blob.pathname),
+        loader.sourcePath,
+        "loaders/" + folderId + "/meta.json",
+      ].filter(Boolean)
+    ),
+  ];
+
+  if (pathnames.length) await del(pathnames);
+  return loader;
 }
 
 export async function getLoaderByProId(proId) {
