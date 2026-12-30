@@ -1,82 +1,191 @@
-// Public file route, rewritten from /files/v1/{id}.lua
-// Browser navigation returns a page. Other clients receive raw Lua.
+// /files/v1/{id}.lua
+// Browser + proId -> loader page
+// Executor + proId -> proA.lua
+// Executor + mainId + valid token -> main.lua
+import { getLoaderSource, listLoaders } from "./_store.js";
+import {
+  escapeHtml,
+  isBrowserRequest,
+  proASource,
+  publicLoader,
+  setNoStore,
+  verifyMainToken,
+} from "./_shared.js";
 
-import { getLoaderMeta, getLoaderSource } from "./_store.js";
-import { escapeHtml, isBrowser, loadstringFor, setNoStore } from "./_shared.js";
-
-function sendNotFound(req, res) {
-  setNoStore(res);
-  if (isBrowser(req)) {
-    res.setHeader("Content-Type", "text/html; charset=utf-8");
-    return res.status(404).send("<!doctype html><title>Not Found</title><p>Not Found</p>");
-  }
-  res.setHeader("Content-Type", "text/plain; charset=utf-8");
-  return res.status(404).send('warn("loader not found")');
+function requestUrl(req) {
+  return new URL(req.url || "/", "https://luau-pro.vercel.app");
 }
 
-export default async function handler(req, res) {
-  setNoStore(res);
-  res.setHeader("Vary", "User-Agent, Accept, Sec-Fetch-Dest, Sec-Fetch-Mode, X-Loader");
+function requestedId(req) {
+  const url = requestUrl(req);
+  const raw =
+    req.query?.file ||
+    req.query?.id ||
+    url.searchParams.get("file") ||
+    url.pathname.split("/").filter(Boolean).pop() ||
+    "";
+  return decodeURIComponent(String(raw)).replace(/\.lua$/i, "");
+}
 
-  const file = String(req.query.file || "");
-  if (!file.endsWith(".lua")) {
-    return sendNotFound(req, res);
-  }
+function requestedToken(req) {
+  return req.query?.t || requestUrl(req).searchParams.get("t") || "";
+}
 
-  const id = file.slice(0, -4);
+function sendText(res, status, text) {
+  res.setHeader("Content-Type", "text/plain; charset=utf-8");
+  return res.status(status).send(text);
+}
 
-  try {
-    const meta = await getLoaderMeta(id);
-    if (!meta) {
-      return sendNotFound(req, res);
-    }
+function sendHtml(res, status, html) {
+  res.setHeader("Content-Type", "text/html; charset=utf-8");
+  return res.status(status).send(html);
+}
 
-    if (isBrowser(req)) {
-      const loadstringText = loadstringFor(id);
-      res.setHeader("Content-Type", "text/html; charset=utf-8");
-      return res.status(200).send(`<!doctype html>
+function pageShell(title, body) {
+  return `<!doctype html>
 <html lang="en">
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>${escapeHtml(meta.name)}</title>
-<link rel="stylesheet" href="/style.css">
+<title>${escapeHtml(title)}</title>
+<style>
+    * { box-sizing: border-box; }
+  body {
+    margin: 0;
+    min-height: 100vh;
+    display: grid;
+    place-items: center;
+    padding: 20px;
+    background: #050505;
+    color: #f5f5f5;
+    font-family: Inter, system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+  }
+  main {
+    width: min(560px, 100%);
+    border: 1px solid rgba(255,255,255,.14);
+    border-radius: 18px;
+    padding: 22px;
+    background: rgba(255,255,255,.06);
+  }
+  h1 { margin: 0 0 8px; font-size: 28px; overflow-wrap: anywhere; }
+  p { margin: 0 0 16px; color: rgba(255,255,255,.68); overflow-wrap: anywhere; }
+  textarea {
+    width: 100%;
+    min-height: 76px;
+    resize: vertical;
+    border: 1px solid rgba(255,255,255,.16);
+    border-radius: 12px;
+    padding: 12px;
+    background: rgba(0,0,0,.42);
+    color: #fff;
+    font: 13px/1.5 ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  }
+  button {
+    width: 100%;
+    margin-top: 12px;
+    border: 0;
+    border-radius: 12px;
+    padding: 13px 16px;
+    background: #fff;
+    color: #000;
+    font-weight: 700;
+    cursor: pointer;
+  }
+</style>
 </head>
 <body>
-<main class="shell file-shell">
-  <article class="card file-card">
-    <div class="card-head">
-      <h2>${escapeHtml(meta.name)}</h2>
-      <span>${escapeHtml(id)}.lua</span>
-    </div>
-    <div class="code-row">
-      <pre id="output">${escapeHtml(loadstringText)}</pre>
-      <button id="copyButton" class="copy-button" type="button">Copy</button>
-    </div>
-  </article>
-</main>
-<script src="/file.js"></script>
+<main>${body}</main>
 </body>
-</html>`);
+</html>`;
+}
+
+function loaderPage(loader) {
+  const item = publicLoader(loader);
+  return pageShell(
+    item.name,
+    `<h1>${escapeHtml(item.name)}</h1>
+<p>ID ${escapeHtml(item.id)}</p>
+<textarea id="loadstring" readonly>${escapeHtml(item.loadstring)}</textarea>
+<button id="copy" type="button">Copy loadstring</button>
+<script>
+  const button = document.getElementById("copy");
+  const field = document.getElementById("loadstring");
+  button.addEventListener("click", async () => {
+    try {
+      await navigator.clipboard.writeText(field.value);
+      button.textContent = "Copied";
+    } catch {
+      field.select();
+      document.execCommand("copy");
+      button.textContent = "Copied";
+    }
+    setTimeout(() => { button.textContent = "Copy loadstring"; }, 1400);
+  });
+</script>`
+  );
+}
+
+function blockedPage() {
+  return pageShell(
+    "Blocked",
+    `<h1>Blocked</h1><p>main.lua tidak dibuka langsung dari browser.</p>`
+  );
+}
+
+export default async function handler(req, res) {
+  setNoStore(res);
+
+  try {
+    const id = requestedId(req);
+    const browser = isBrowserRequest(req);
+    const loaders = await listLoaders();
+
+    const proLoader = loaders.find((loader) => loader.proId === id);
+    if (proLoader) {
+      if (browser) return sendHtml(res, 200, loaderPage(proLoader));
+      return sendText(res, 200, proASource(proLoader));
     }
 
-    const source = await getLoaderSource(id);
-    if (source === null) {
-      return sendNotFound(req, res);
+    const mainLoader = loaders.find((loader) => loader.mainId === id);
+    if (mainLoader) {
+      if (browser) return sendHtml(res, 403, blockedPage());
+      if (!verifyMainToken(mainLoader, requestedToken(req))) {
+        return sendText(res, 403, "-- PROTECTION_BLOCKED\n");
+      }
+
+      const source = await getLoaderSource(mainLoader);
+      if (source === null) return sendText(res, 404, "-- main.lua not found\n");
+      return sendText(res, 200, source);
     }
 
-    res.setHeader("Content-Type", "text/plain; charset=utf-8");
-    return res.status(200).send(source);
-  } catch (error) {
-    console.error(error);
-    const status = error.code === "STORAGE_NOT_CONNECTED" ? 503 : 500;
-    if (isBrowser(req)) {
-      res.setHeader("Content-Type", "text/html; charset=utf-8");
-      return res.status(status).send(
-        "<!doctype html><title>Loader Error</title><p>" + escapeHtml(error.message || "Loader error") + "</p>"
+    const legacyLoader = loaders.find(
+      (loader) => !loader.proId && loader.id === id
+    );
+    if (legacyLoader) {
+      if (browser) return sendHtml(res, 200, loaderPage(legacyLoader));
+      const source = await getLoaderSource(legacyLoader);
+      if (source === null) return sendText(res, 404, "-- main.lua not found\n");
+      return sendText(res, 200, source);
+    }
+
+    if (browser) {
+      return sendHtml(
+        res,
+        404,
+        pageShell("Not found", "<h1>Not found</h1><p>Loader id tidak ada.</p>")
       );
     }
-    res.setHeader("Content-Type", "text/plain; charset=utf-8");
-    return res.status(status).send('warn("loader error")');
+    return sendText(res, 404, "-- loader not found\n");
+  } catch (error) {
+    const status = Number(error?.statusCode || 500);
+    const message = String(error?.message || "Server error.");
+    if (isBrowserRequest(req)) {
+      return sendHtml(
+        res,
+        status,
+        pageShell("Error", `<h1>Error</h1><p>${escapeHtml(message)}</p>`)
+      );
+    }
+    return sendText(res, status, "-- " + message.replaceAll("\n", " ") + "\n");
   }
 }
