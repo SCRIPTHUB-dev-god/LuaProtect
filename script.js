@@ -12,17 +12,10 @@ const statusText = document.getElementById("statusText");
 
 let loaders = [];
 let publishing = false;
-// Key user cuma dikasih server sekali pas publish, jadi cuma disimpan
-// di sesi browser ini. Refresh halaman, key di card hilang.
-const sessionKeys = new Map();
 
 function loadstringFor(loader) {
-  const loadstring =
-    loader.loadstring ||
-    'loadstring(game:HttpGet("https://luau-pro.vercel.app/files/v1/' + loader.id + '.lua"))()';
-  const userKey = sessionKeys.get(loader.id);
-  if (!userKey) return loadstring;
-  return 'getgenv().key = "' + userKey + '"\n' + loadstring;
+  if (loader.loadstring) return loader.loadstring;
+  return 'loadstring(game:HttpGet("https://luau-pro.vercel.app/files/v1/' + loader.id + '.lua"))()';
 }
 
 async function readJson(response) {
@@ -60,12 +53,6 @@ function renderLoaders() {
     const id = document.createElement("p");
     id.className = "loader-id";
     id.textContent = loader.id;
-
-    const keyNote = document.createElement("p");
-    keyNote.className = "loader-id";
-    keyNote.textContent = sessionKeys.has(loader.id)
-      ? "Key cuma muncul sekali di sesi ini, simpan key-nya."
-      : "Key required.";
 
     const output = document.createElement("textarea");
     output.className = "loadstring";
@@ -116,7 +103,6 @@ function renderLoaders() {
         );
         await readJson(response);
         loaders = loaders.filter((item) => item.id !== loader.id);
-        sessionKeys.delete(loader.id);
         renderLoaders();
         setStatus("Loader deleted.");
       } catch (error) {
@@ -128,7 +114,7 @@ function renderLoaders() {
     });
 
     actions.append(copyButton, deleteButton);
-    card.append(title, id, keyNote, output, actions);
+    card.append(title, id, output, actions);
     loaderList.append(card);
   }
 }
@@ -189,14 +175,13 @@ async function publishLoader() {
     });
     const data = await readJson(response);
     const loader = data.loader || data;
-    if (data.userKey) sessionKeys.set(loader.id, data.userKey);
     loaders = [loader, ...loaders.filter((item) => item.id !== loader.id)];
     searchInput.value = "";
     loaderName.value = "";
     mainSource.value = "";
     closeBuildPage();
     renderLoaders();
-    setStatus("Loader published. Save the key, it only shows once.");
+    setStatus("Loader published.");
   } catch (error) {
     buildError.textContent = error.message;
   } finally {
