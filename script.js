@@ -1,11 +1,10 @@
 const searchInput = document.getElementById("searchInput");
-const openBuildButton = document.getElementById("openBuildButton");
-const closeBuildButton = document.getElementById("closeBuildButton");
+const addButton = document.getElementById("addButton");
 const buildPage = document.getElementById("buildPage");
-const buildForm = document.getElementById("buildForm");
-const loaderNameInput = document.getElementById("loaderNameInput");
-const mainLuaInput = document.getElementById("mainLuaInput");
+const loaderName = document.getElementById("loaderName");
+const mainSource = document.getElementById("mainSource");
 const publishButton = document.getElementById("publishButton");
+const cancelBuild = document.getElementById("cancelBuild");
 const buildError = document.getElementById("buildError");
 const loaderList = document.getElementById("loaderList");
 const emptyState = document.getElementById("emptyState");
@@ -15,171 +14,186 @@ let loaders = [];
 let publishing = false;
 
 function loadstringFor(loader) {
-  if (loader.loadstring) {
-    return loader.loadstring;
-  }
+  if (loader.loadstring) return loader.loadstring;
   return 'loadstring(game:HttpGet("https://luau-pro.vercel.app/files/v1/' + loader.id + '.lua"))()';
 }
 
 async function readJson(response) {
   const data = await response.json().catch(() => ({}));
   if (!response.ok) {
-    throw new Error(data.error || "Request failed (" + response.status + ")");
+    throw new Error(data.error || "Request failed.");
   }
   return data;
 }
 
-function createCard(loader) {
-  const card = document.createElement("article");
-  card.className = "card";
-
-  const head = document.createElement("div");
-  head.className = "card-head";
-
-  const title = document.createElement("h2");
-  title.textContent = loader.name;
-
-  const fileName = document.createElement("span");
-  fileName.textContent = loader.id + ".lua";
-
-  head.append(title, fileName);
-
-  const codeRow = document.createElement("div");
-  codeRow.className = "code-row";
-
-  const code = document.createElement("code");
-  code.textContent = loadstringFor(loader);
-
-  const copyButton = document.createElement("button");
-  copyButton.className = "copy-button";
-  copyButton.type = "button";
-  copyButton.textContent = "Copy";
-  copyButton.addEventListener("click", async () => {
-    try {
-      await navigator.clipboard.writeText(code.textContent);
-      copyButton.textContent = "Copied";
-    } catch {
-      copyButton.textContent = "Failed";
-    }
-    setTimeout(() => {
-      copyButton.textContent = "Copy";
-    }, 1200);
-  });
-
-  codeRow.append(code, copyButton);
-  card.append(head, codeRow);
-  return card;
+function setStatus(message) {
+  statusText.textContent = message || "";
 }
 
 function renderLoaders() {
   const query = searchInput.value.trim().toLowerCase();
-  const filtered = loaders.filter((loader) => {
-    return loader.name.toLowerCase().includes(query) || loader.id.toLowerCase().includes(query);
+  const visible = loaders.filter((loader) => {
+    return (
+      loader.name.toLowerCase().includes(query) ||
+      loader.id.toLowerCase().includes(query)
+    );
   });
 
-  loaderList.replaceChildren(...filtered.map(createCard));
-  emptyState.hidden = filtered.length !== 0;
-  emptyState.textContent = query
-    ? "No loaders match your search."
-    : "No loaders yet. Click + to build one.";
-  statusText.textContent = filtered.length + (filtered.length === 1 ? " loader" : " loaders");
+  loaderList.replaceChildren();
+  emptyState.hidden = visible.length !== 0;
+  emptyState.textContent = loaders.length ? "No loader found." : "No loader yet.";
+
+  for (const loader of visible) {
+    const card = document.createElement("article");
+    card.className = "loader-card";
+
+    const title = document.createElement("h3");
+    title.textContent = loader.name;
+
+    const id = document.createElement("p");
+    id.className = "loader-id";
+    id.textContent = loader.id;
+
+    const output = document.createElement("textarea");
+    output.className = "loadstring";
+    output.readOnly = true;
+    output.value = loadstringFor(loader);
+
+    const actions = document.createElement("div");
+    actions.className = "card-actions";
+
+    const copyButton = document.createElement("button");
+    copyButton.className = "button copy-button";
+    copyButton.type = "button";
+    copyButton.textContent = "Copy";
+
+    const deleteButton = document.createElement("button");
+    deleteButton.className = "button delete-button";
+    deleteButton.type = "button";
+    deleteButton.textContent = "Delete";
+
+    copyButton.addEventListener("click", async () => {
+      try {
+        await navigator.clipboard.writeText(output.value);
+      } catch {
+        output.select();
+        document.execCommand("copy");
+      }
+      copyButton.textContent = "Copied";
+      setTimeout(() => {
+        copyButton.textContent = "Copy";
+      }, 1400);
+    });
+
+    deleteButton.addEventListener("click", async () => {
+      const confirmed = window.confirm(
+        'Delete loader "' + loader.name + '"?\nproA.lua and main.lua will be deleted too.'
+      );
+      if (!confirmed) return;
+
+      copyButton.disabled = true;
+      deleteButton.disabled = true;
+      deleteButton.textContent = "Deleting...";
+      setStatus("");
+
+      try {
+        const response = await fetch(
+          "/api/loaders?id=" + encodeURIComponent(loader.id),
+          { method: "DELETE" }
+        );
+        await readJson(response);
+        loaders = loaders.filter((item) => item.id !== loader.id);
+        renderLoaders();
+        setStatus("Loader deleted.");
+      } catch (error) {
+        copyButton.disabled = false;
+        deleteButton.disabled = false;
+        deleteButton.textContent = "Delete";
+        setStatus(error.message);
+      }
+    });
+
+    actions.append(copyButton, deleteButton);
+    card.append(title, id, output, actions);
+    loaderList.append(card);
+  }
 }
 
 async function loadLoaders() {
+  setStatus("Loading...");
   try {
-    const response = await fetch("/api/loaders", {
-      headers: { Accept: "application/json" },
-    });
+    const response = await fetch("/api/loaders");
     const data = await readJson(response);
     loaders = Array.isArray(data.loaders) ? data.loaders : [];
     renderLoaders();
+    setStatus("");
   } catch (error) {
     loaders = [];
-    loaderList.replaceChildren();
-    emptyState.hidden = true;
-    statusText.textContent = error.message;
+    renderLoaders();
+    setStatus(error.message);
   }
 }
 
 function openBuildPage() {
-  buildError.hidden = true;
-  buildError.textContent = "";
   buildPage.hidden = false;
-  document.body.classList.add("no-scroll");
-  loaderNameInput.focus();
+  buildError.textContent = "";
+  loaderName.focus();
 }
 
 function closeBuildPage() {
-  if (publishing) {
-    return;
-  }
   buildPage.hidden = true;
-  document.body.classList.remove("no-scroll");
-  openBuildButton.focus();
+  buildError.textContent = "";
 }
 
-openBuildButton.addEventListener("click", openBuildPage);
-closeBuildButton.addEventListener("click", closeBuildPage);
-searchInput.addEventListener("input", renderLoaders);
+async function publishLoader() {
+  if (publishing) return;
 
-document.addEventListener("keydown", (event) => {
-  if (event.key === "Escape" && !buildPage.hidden) {
-    closeBuildPage();
-  }
-});
+  const name = loaderName.value.trim();
+  const source = mainSource.value;
 
-mainLuaInput.addEventListener("keydown", (event) => {
-  if (event.key !== "Tab") {
+  if (!name) {
+    buildError.textContent = "Loader name is required.";
+    loaderName.focus();
     return;
   }
-  event.preventDefault();
-  const start = mainLuaInput.selectionStart;
-  const end = mainLuaInput.selectionEnd;
-  mainLuaInput.setRangeText("  ", start, end, "end");
-});
-
-buildForm.addEventListener("submit", async (event) => {
-  event.preventDefault();
-
-  const name = loaderNameInput.value.trim();
-  const source = mainLuaInput.value;
-
-  if (!name || !source.trim()) {
-    buildError.textContent = "Loader name and main.lua are required.";
-    buildError.hidden = false;
+  if (!source.trim()) {
+    buildError.textContent = "main.lua is required.";
+    mainSource.focus();
     return;
   }
 
   publishing = true;
   publishButton.disabled = true;
   publishButton.textContent = "Publishing...";
-  buildError.hidden = true;
+  buildError.textContent = "";
 
   try {
     const response = await fetch("/api/loaders", {
       method: "POST",
-      headers: {
-        Accept: "application/json",
-        "Content-Type": "application/json",
-      },
+      headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ name, source }),
     });
     const data = await readJson(response);
-
-    loaders = [data.loader, ...loaders.filter((loader) => loader.id !== data.loader.id)];
+    const loader = data.loader || data;
+    loaders = [loader, ...loaders.filter((item) => item.id !== loader.id)];
     searchInput.value = "";
-    buildForm.reset();
-    publishing = false;
+    loaderName.value = "";
+    mainSource.value = "";
     closeBuildPage();
     renderLoaders();
+    setStatus("Loader published.");
   } catch (error) {
     buildError.textContent = error.message;
-    buildError.hidden = false;
   } finally {
     publishing = false;
     publishButton.disabled = false;
     publishButton.textContent = "Publish";
   }
-});
+}
+
+searchInput.addEventListener("input", renderLoaders);
+addButton.addEventListener("click", openBuildPage);
+cancelBuild.addEventListener("click", closeBuildPage);
+publishButton.addEventListener("click", publishLoader);
 
 loadLoaders();
