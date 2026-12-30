@@ -4,30 +4,170 @@
     <meta charset="utf-8" />
     <meta name="robots" content="noindex, nofollow" />
     <meta name="viewport" content="width=device-width, initial-scale=1" />
-    <title>Service</title>
+    <title>vauth — token gateway for Luau scripts</title>
     <style>
-      html,
+      :root {
+        color-scheme: dark;
+      }
+      * {
+        box-sizing: border-box;
+      }
       body {
         margin: 0;
-        min-height: 100%;
         background: #0b0d10;
-        color: #7a828c;
+        color: #d6dae0;
         font-family: system-ui, -apple-system, "Segoe UI", sans-serif;
-      }
-      body {
-        display: grid;
-        place-items: center;
+        line-height: 1.6;
       }
       main {
-        padding: 2rem;
-        text-align: center;
-        font-size: 0.95rem;
+        max-width: 860px;
+        margin: 0 auto;
+        padding: 3rem 1.5rem 5rem;
+      }
+      h1 {
+        font-size: 2rem;
+        margin: 0 0 0.5rem;
+        color: #ffffff;
+      }
+      h1 span {
+        color: #7aa2ff;
+      }
+      h2 {
+        font-size: 1.15rem;
+        margin: 2.4rem 0 0.8rem;
+        color: #ffffff;
+        border-bottom: 1px solid #232833;
+        padding-bottom: 0.4rem;
+      }
+      p,
+      li {
+color: #b6bdc8;
+      }
+      code,
+      pre {
+        font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+        font-size: 0.85rem;
+      }
+      code {
+        background: #161b23;
+        padding: 0.15rem 0.4rem;
+        border-radius: 5px;
+        color: #9ec1ff;
+      }
+      pre {
+        background: #12161d;
+        border: 1px solid #232833;
+        border-radius: 8px;
+        padding: 1rem;
+        overflow-x: auto;
+        color: #c9d4e3;
+      }
+      table {
+        width: 100%;
+        border-collapse: collapse;
+        font-size: 0.88rem;
+      }
+      th,
+      td {
+        border: 1px solid #232833;
+        padding: 0.55rem 0.75rem;
+        text-align: left;
+        vertical-align: top;
+      }
+      th {
+        color: #ffffff;
+        background: #141922;
+      }
+      .badge {
+        display: inline-block;
+        font-size: 0.75rem;
+        color: #7ee2a8;
+        border: 1px solid #2c5b3e;
+        border-radius: 999px;
+        padding: 0.15rem 0.6rem;
+margin-bottom: 1rem;
+      }
+      ol li {
+        margin-bottom: 0.5rem;
       }
     </style>
   </head>
   <body>
     <main>
-      <p>Service unavailable.</p>
+      <div class="badge">per-tenant tokens · stateless HMAC · short TTL</div>
+      <h1><span>vauth</span> — token gateway for Luau scripts</h1>
+      <p>
+        Multi-tenant protection layer for Roblox Luau scripts. Every registered
+        script gets its own key, secret, and namespaced token, so credentials
+        never collide with other systems. Payload files are hidden behind
+        bearer-token verification; direct requests only ever receive a generic
+        404.
+      </p>
+
+      <h2>Quickstart</h2>
+      <ol>
+        <li>
+          Generate a tenant block locally: <code>node tools/issue-keys.js demo</code>,
+          then paste it into the <code>VAUTH_SCRIPTS_JSON</code> environment variable.
+        </li>
+        <li>
+          Place your protected payload at
+          <code>public/payloads/demo.lua</code>.
+        </li>
+        <li>
+          Use the bootstrap URL from <code>authorize</code>, or drop in the client library:
+</li>
+      </ol>
+      <pre>local vauth = loadstring(game:HttpGet("https://luau-pro.vercel.app/v1/demo/client.lua"))()
+vauth.init({ id = "demo", clientKey = "ck_..." })
+vauth.run()</pre>
+
+      <h2>Endpoints</h2>
+      <table>
+        <thead>
+          <tr>
+            <th>Method / Route</th>
+            <th>Gate</th>
+            <th>Result</th>
+          </tr>
+        </thead>
+        <tbody>
+          <tr>
+            <td><code>POST /v1/:id/authorize</code></td>
+            <td>Header <code>X-Client-Key</code> constant-time match</td>
+            <td>Short-lived token + main/stage URLs</td>
+          </tr>
+          <tr>
+            <td><code>GET /v1/:id/stage1.lua</code></td>
+            <td>Signed URL <code>ts</code> + <code>sig</code>, 120 s TTL</td>
+            <td>Generated anti-spy bootstrap for that tenant</td>
+          </tr>
+          <tr>
+            <td><code>GET /v1/:id/main</code></td>
+            <td><code>Authorization: Bearer v1.…</code></td>
+            <td>Rewritten internally to <code>/payloads/:id.lua</code></td>
+          </tr>
+          <tr>
+            <td><code>GET /v1/:id/client.lua</code></td>
+            <td>Public (no secret embedded)</td>
+            <td>Generic Lua client library</td>
+          </tr>
+          <tr>
+            <td><code>/payloads/**</code></td>
+            <td>Always denied externally</td>
+            <td>Generic 404</td>
+          </tr>
+        </tbody>
+      </table>
+
+      <h2>Token format</h2>
+      <pre>v1.&lt;scriptId&gt;.&lt;nonce&gt;.&lt;expUnix&gt;.&lt;hmacBase64Url&gt;</pre>
+      <p>
+        Signature message: <code>v1:scriptId:nonce:expUnix</code>, signed with
+        the tenant’s own secret. The <code>v1.</code> prefix separates these
+        tokens from unrelated auth systems, and per-tenant secrets mean a token
+        issued for one script cannot be replayed against another.
+      </p>
     </main>
   </body>
 </html>
