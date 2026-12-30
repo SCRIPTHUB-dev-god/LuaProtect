@@ -30,7 +30,7 @@ export function publicLoader(loader) {
     id,
     name: loader.name,
     createdAt: loader.createdAt,
-    keyRequired: true,
+    keyRequired: false,
     url: SITE_URL + "/files/v1/" + id + ".lua",
     loadstring: loadstringFor(id),
   };
@@ -74,7 +74,7 @@ export function isBrowserRequest(req) {
 }
 
 // Saringan bot males dari User-Agent bawaan library fetch.
-// Ini bukan tembok, labelnya bisa diganti. Temboknya key user.
+// Ini bukan tembok, labelnya bisa diganti.
 export function isBlockedBotRequest(req) {
   const userAgent = String(req.headers?.["user-agent"] || "").toLowerCase();
   const blocked = [
@@ -110,30 +110,10 @@ function protectionSecret() {
   );
 }
 
-// Key user cuma ditampilin sekali pas publish. Di storage yang disimpan
-// hash-nya aja, bukan key aslinya.
-export function generateUserKey() {
-  return "LP-" + inviteId(20);
-}
-
-export function hashUserKey(proId, key) {
-  return createHmac("sha256", protectionSecret())
-    .update("luau-pro-user-key:" + proId + ":" + String(key || "").trim())
-    .digest("hex");
-}
-
-export function verifyUserKey(loader, key) {
-  const cleanKey = String(key || "").trim();
-  if (!cleanKey || !Array.isArray(loader.keys)) return null;
-
-  const given = Buffer.from(hashUserKey(loader.proId, cleanKey));
-  for (const record of loader.keys) {
-    const expected = Buffer.from(String(record.hash || ""));
-    if (given.length === expected.length && timingSafeEqual(given, expected)) {
-      return record;
-    }
-  }
-  return null;
+// Key otomatis dibuat server tiap unlock. Dev dan user tidak perlu
+// setting apa-apa, dan key ini tidak disimpan di loader.
+export function createAutoKeyId() {
+  return "auto-" + inviteId(12);
 }
 
 function minuteBucket(nowSeconds) {
@@ -164,9 +144,9 @@ function signUnlockToken(loader, expiry, bucket, keyId, tokenId) {
     .digest("base64url");
 }
 
-// Token unlock cuma keluar sesudah key user valid. Hidup 60 detik,
+// Token unlock keluar otomatis dari server. Hidup 60 detik,
 // kunci tanda tangannya ganti tiap menit, dan tokennya beda tiap unlock.
-export function createUnlockToken(loader, keyRecord, ttlSeconds = 60) {
+export function createUnlockToken(loader, autoKeyId, ttlSeconds = 60) {
   const now = Math.floor(Date.now() / 1000);
   const expiry = now + ttlSeconds;
   const bucket = minuteBucket(now);
@@ -176,11 +156,11 @@ export function createUnlockToken(loader, keyRecord, ttlSeconds = 60) {
     "." +
     bucket +
     "." +
-    keyRecord.id +
+    autoKeyId +
     "." +
     tokenId +
     "." +
-    signUnlockToken(loader, expiry, bucket, keyRecord.id, tokenId)
+    signUnlockToken(loader, expiry, bucket, autoKeyId, tokenId)
   );
 }
 
@@ -223,7 +203,7 @@ export function unlockTokenUseKey(loader, token, purpose) {
 }
 
 // Kunci decrypt beda tiap menit dan beda tiap unlock, karena diikat ke
-// bucket menit, key user, dan tokenId. Kunci ini nggak nempel di proA.
+// bucket menit, sesi otomatis, dan tokenId. Kunci ini nggak nempel di proA.
 export function minuteKeyForUnlock(loader, parsedToken) {
   return createHmac("sha256", protectionSecret())
     .update(
@@ -249,11 +229,11 @@ function watermarkMark(keyId) {
     .replaceAll("1", "\u200c");
 }
 
-// Watermark per key user. Ada yang kelihatan biar owner gampang cek,
+// Watermark per sesi unlock otomatis. Ada yang kelihatan biar gampang cek,
 // ada juga mark tidak kelihatan di comment buat dump mentah.
 export function watermarkSource(source, keyId) {
   const mark = watermarkMark(keyId);
-  const header = "-- luau-pro key " + keyId + "\n--" + mark + "\n";
+  const header = "-- luau-pro session " + keyId + "\n--" + mark + "\n";
   const text = String(source || "");
   const directive = text.match(/^--!(?:strict|nonstrict|nocheck)[^\n]*\n/);
   const body = directive
@@ -290,8 +270,8 @@ export function encryptSource(source, minuteKeyHex) {
 }
 
 // proA.lua tidak bawa token dan tidak bawa kunci decrypt.
-// Dia baca key user dari getgenv().key, minta unlock ke server,
-// ambil ciphertext, minta kunci menit ini, decrypt, terus run.
+// Dia minta key otomatis ke server, ambil ciphertext,
+// minta kunci menit ini, decrypt, terus run. User tidak setting key.
 export function proASource(loader) {
   return `-- proA.lua
 -- proId: ${loader.proId}
@@ -310,12 +290,6 @@ if typeof(loadstring) ~= "function" then
     fail("loadstring is not available")
 end
 
-local env = (typeof(getgenv) == "function" and getgenv()) or _G
-local userKey = env.key or env.Key or env.luau_pro_key or _G.key
-if type(userKey) ~= "string" or userKey == "" then
-    fail('key belum diisi, set getgenv().key = "LP-..." sebelum loadstring')
-end
-
 local function urlEncode(value)
     return tostring(value):gsub("[^%w%-_%.~]", function(char)
         return string.format("%%%02X", string.byte(char))
@@ -324,7 +298,7 @@ end
 
 local function unlock(action, token)
     local body = '{"action":"' .. action .. '","proId":"' .. PRO_ID
-        .. '","key":"' .. userKey .. '","token":"' .. tostring(token or "") .. '"}'
+        .. '","token":"' .. tostring(token or "") .. '"}'
     local response = nil
     local requestFunction = (syn and syn.request) or http_request or request
         or (fluxus and fluxus.request)
@@ -344,7 +318,6 @@ local function unlock(action, token)
     if type(response) ~= "string" or response == "" then
         local url = UNLOCK_URL .. "?action=" .. action
             .. "&proId=" .. urlEncode(PRO_ID)
-            .. "&key=" .. urlEncode(userKey)
             .. "&token=" .. urlEncode(token or "")
         local ok, result = pcall(function()
             return game:HttpGet(url)
@@ -364,7 +337,7 @@ local function unlock(action, token)
     end
 
     if lines[1] ~= "OK" then
-        fail(lines[2] or "key ditolak")
+        fail(lines[2] or "unlock ditolak")
     end
 
     return lines
@@ -466,7 +439,6 @@ local plain = rc4Decrypt(base64Decode(ciphertext), hexDecode(minuteKeyHex))
 ciphertext = nil
 minuteKeyHex = nil
 token = nil
-userKey = nil
 
 local mainFunction, loadError = loadstring(plain, "main.lua")
 plain = nil
