@@ -1,5 +1,18 @@
 {
+  "name": "lua-loader-protection",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "description": "Vercel edge middleware protecting the stage1/main Lua loader endpoints.",
+  "scripts": {
+    "dev": "vercel dev",
+    "deploy": "vercel --prod",
+    "decode": "node tools/decode-stage.js"
+  },
   "dependencies": {
-    "@vercel/functions": "latest"
+    "@vercel/functions": "^2.0.0"
+  },
+  "devDependencies": {
+    "vercel": "^41.0.0"
   }
 }
