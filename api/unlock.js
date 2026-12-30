@@ -1,11 +1,12 @@
-// POST /api/unlock { action: "start", proId, key }
-//   -> OK, token unlock, URL main terenkripsi
-// POST /api/unlock { action: "key", proId, key, token }
+// POST /api/unlock { action: "start", proId }
+//   -> OK, token unlock otomatis, URL main terenkripsi
+// POST /api/unlock { action: "key", proId, token }
 //   -> OK, kunci decrypt menit ini, cuma bisa diambil sekali
 // GET juga diterima buat executor yang tidak punya request function.
 import { consumeUnlockUse, listLoaders } from "./_store.js";
 import {
   SITE_URL,
+  createAutoKeyId,
   createUnlockToken,
   isBlockedBotRequest,
   isBrowserRequest,
@@ -14,7 +15,6 @@ import {
   setNoStore,
   unlockTokenUseKey,
   verifyUnlockToken,
-  verifyUserKey,
 } from "./_shared.js";
 
 function sendText(res, status, text) {
@@ -59,20 +59,9 @@ export default async function handler(req, res) {
       return sendLines(res, 404, ["ERR", "loader tidak ada"]);
     }
 
-    if (!Array.isArray(loader.keys) || loader.keys.length === 0) {
-      return sendLines(res, 403, [
-        "ERR",
-        "loader lama belum punya key, publish ulang loader ini",
-      ]);
-    }
-
-    const keyRecord = verifyUserKey(loader, data.key);
-    if (!keyRecord) {
-      return sendLines(res, 403, ["ERR", "key salah"]);
-    }
-
     if (action === "start") {
-      const token = createUnlockToken(loader, keyRecord);
+      const autoKeyId = createAutoKeyId();
+      const token = createUnlockToken(loader, autoKeyId);
       const mainUrl =
         SITE_URL +
         "/files/v1/" +
@@ -85,7 +74,7 @@ export default async function handler(req, res) {
     if (action === "key") {
       const token = String(data.token || "");
       const parsedToken = verifyUnlockToken(loader, token);
-      if (!parsedToken || parsedToken.keyId !== keyRecord.id) {
+      if (!parsedToken) {
         return sendLines(res, 403, ["ERR", "token unlock tidak valid"]);
       }
 
