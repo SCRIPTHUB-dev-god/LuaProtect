@@ -1,51 +1,24 @@
 // Shared server helpers for the loader API and file route.
-import { createHmac, timingSafeEqual } from "node:crypto";
+import { createHmac, randomBytes, timingSafeEqual } from "node:crypto";
 
 export const SITE_URL = "https://luau-pro.vercel.app";
 
-const LOWER = "abcdefghijklmnopqrstuvwxyz";
-const UPPER = "ABCDEFGHIJKLMNOPQRSTUVWXYZ";
+const INVITE_ALPHABET =
+  "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789";
 
-// Loader number -> sequence:
-// 1=a, 26=z, 27=A, 52=Z, 53=aA, 54=aB, 78=aZ, 79=bA, 728=zZ,
-// 729=aAA, then the same pattern continues with a longer sequence.
-export function sequenceForNumber(number) {
-  const n = Number(number);
-  if (!Number.isInteger(n) || n < 1) {
-    throw new Error("Loader number must be a positive integer.");
+// Discord-invite style id: fixed 20 characters, mixed letters and numbers.
+// Example: aB3xK9mQ2pL7zR4tW8sN
+export function inviteId(length = 20) {
+  let id = "";
+  while (id.length < length) {
+    const bytes = randomBytes(length - id.length);
+    for (const byte of bytes) {
+      if (byte >= 248) continue;
+      id += INVITE_ALPHABET[byte % INVITE_ALPHABET.length];
+      if (id.length === length) break;
+    }
   }
-
-  if (n <= 26) return LOWER[n - 1];
-  if (n <= 52) return UPPER[n - 27];
-
-  let remaining = n - 53;
-  let upperCount = 1;
-  let blockSize = LOWER.length * UPPER.length;
-
-  while (remaining >= blockSize) {
-    remaining -= blockSize;
-    upperCount += 1;
-    blockSize = LOWER.length * UPPER.length ** upperCount;
-  }
-
-  let sequence = LOWER[Math.floor(remaining / UPPER.length ** upperCount)];
-  let rest = remaining % UPPER.length ** upperCount;
-
-  for (let power = upperCount - 1; power >= 0; power -= 1) {
-    const divisor = UPPER.length ** power;
-    sequence += UPPER[Math.floor(rest / divisor)];
-    rest %= divisor;
-  }
-
-  return sequence;
-}
-
-export function hexString(value) {
-  return Buffer.from(String(value), "utf8").toString("hex");
-}
-
-export function proIdForNumber(number) {
-  return hexString(sequenceForNumber(number));
+  return id;
 }
 
 export function loadstringFor(id) {
@@ -57,8 +30,6 @@ export function publicLoader(loader) {
   return {
     id,
     name: loader.name,
-    loaderNumber: loader.loaderNumber || null,
-    sequence: loader.sequence || null,
     createdAt: loader.createdAt,
     url: SITE_URL + "/files/v1/" + id + ".lua",
     loadstring: loadstringFor(id),
