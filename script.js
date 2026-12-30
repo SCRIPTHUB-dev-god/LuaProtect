@@ -9,9 +9,20 @@ const buildError = document.getElementById("buildError");
 const loaderList = document.getElementById("loaderList");
 const emptyState = document.getElementById("emptyState");
 const statusText = document.getElementById("statusText");
+const buildTitle = document.getElementById("buildTitle");
+const buildDescription = document.getElementById("buildDescription");
+const customIdPage = document.getElementById("customIdPage");
+const customIdInput = document.getElementById("customIdInput");
+const customIdError = document.getElementById("customIdError");
+const cancelCustomId = document.getElementById("cancelCustomId");
+const saveCustomId = document.getElementById("saveCustomId");
 
 let loaders = [];
 let publishing = false;
+let editingLoaderId = null;
+let customIdLoader = null;
+let savingCustomId = false;
+let cardMenus = [];
 
 function refreshIcons() {
   if (window.lucide && typeof window.lucide.createIcons === "function") {
@@ -46,6 +57,12 @@ function setStatus(message) {
   statusText.textContent = message || "";
 }
 
+function closeCardMenus(except = null) {
+  for (const menu of cardMenus) {
+    if (menu !== except) menu.hidden = true;
+  }
+}
+
 function renderLoaders() {
   const query = searchInput.value.trim().toLowerCase();
   const visible = loaders.filter((loader) => {
@@ -56,6 +73,7 @@ function renderLoaders() {
   });
 
   loaderList.replaceChildren();
+  cardMenus = [];
   emptyState.hidden = visible.length !== 0;
   emptyState.replaceChildren();
   const emptyIcon = document.createElement("i");
@@ -68,8 +86,56 @@ function renderLoaders() {
     const card = document.createElement("article");
     card.className = "loader-card";
 
+    const cardHead = document.createElement("div");
+    cardHead.className = "card-head";
+
     const title = document.createElement("h3");
     title.textContent = loader.name;
+
+    const gearButton = document.createElement("button");
+    gearButton.className = "gear-button";
+    gearButton.type = "button";
+    gearButton.setAttribute("aria-label", "Loader menu");
+    const gearIcon = document.createElement("i");
+    gearIcon.setAttribute("data-lucide", "settings");
+    gearButton.append(gearIcon);
+
+    const cardMenu = document.createElement("div");
+    cardMenu.className = "card-menu";
+    cardMenu.hidden = true;
+    cardMenus.push(cardMenu);
+
+    const customIdButton = document.createElement("button");
+    customIdButton.className = "menu-item";
+    customIdButton.type = "button";
+    setButtonContent(customIdButton, "fingerprint", "Custom ID");
+
+    const editButton = document.createElement("button");
+    editButton.className = "menu-item";
+    editButton.type = "button";
+    setButtonContent(editButton, "pencil", "Edit");
+
+    gearButton.addEventListener("click", (event) => {
+      event.stopPropagation();
+      const willOpen = cardMenu.hidden;
+      closeCardMenus();
+      cardMenu.hidden = !willOpen;
+    });
+
+    customIdButton.addEventListener("click", (event) => {
+      event.stopPropagation();
+      cardMenu.hidden = true;
+      openCustomId(loader);
+    });
+
+    editButton.addEventListener("click", (event) => {
+      event.stopPropagation();
+      cardMenu.hidden = true;
+      openEditLoader(loader);
+    });
+
+    cardMenu.append(customIdButton, editButton);
+    cardHead.append(title, gearButton);
 
     const id = document.createElement("p");
     id.className = "loader-id";
@@ -135,7 +201,7 @@ function renderLoaders() {
     });
 
     actions.append(copyButton, deleteButton);
-    card.append(title, id, output, actions);
+    card.append(cardHead, cardMenu, id, output, actions);
     loaderList.append(card);
   }
 
@@ -158,6 +224,28 @@ async function loadLoaders() {
 }
 
 function openBuildPage() {
+  editingLoaderId = null;
+  buildTitle.textContent = "Build Loader";
+  buildDescription.textContent = "Isi nama loader sama main.lua, terus publish.";
+  loaderName.value = "";
+  mainSource.value = "";
+  mainSource.placeholder = "-- main.lua";
+  setButtonContent(publishButton, "rocket", "Publish");
+  buildPage.hidden = false;
+  buildError.textContent = "";
+  refreshIcons();
+  loaderName.focus();
+}
+
+function openEditLoader(loader) {
+  editingLoaderId = loader.id;
+  buildTitle.textContent = "Edit Loader";
+  buildDescription.textContent =
+    "Isi lama nggak ditampilin biar main ori nggak kebuka. Kosongin main.lua kalau cuma ganti nama.";
+  loaderName.value = loader.name;
+  mainSource.value = "";
+  mainSource.placeholder = "Paste main.lua baru di sini";
+  setButtonContent(publishButton, "save", "Save");
   buildPage.hidden = false;
   buildError.textContent = "";
   refreshIcons();
@@ -165,8 +253,72 @@ function openBuildPage() {
 }
 
 function closeBuildPage() {
+  if (editingLoaderId) {
+    loaderName.value = "";
+    mainSource.value = "";
+  }
+  editingLoaderId = null;
+  buildTitle.textContent = "Build Loader";
+  buildDescription.textContent = "Isi nama loader sama main.lua, terus publish.";
+  mainSource.placeholder = "-- main.lua";
+  setButtonContent(publishButton, "rocket", "Publish");
   buildPage.hidden = true;
   buildError.textContent = "";
+}
+
+function openCustomId(loader) {
+  customIdLoader = loader;
+  customIdInput.value = loader.id;
+  customIdError.textContent = "";
+  customIdPage.hidden = false;
+  refreshIcons();
+  customIdInput.focus();
+  customIdInput.select();
+}
+
+function closeCustomId() {
+  customIdPage.hidden = true;
+  customIdLoader = null;
+  customIdError.textContent = "";
+}
+
+async function saveCustomIdLoader() {
+  if (!customIdLoader || savingCustomId) return;
+
+  const customId = customIdInput.value.trim();
+  if (!/^[A-Za-z0-9_-]{3,32}$/.test(customId)) {
+    customIdError.textContent = "Custom ID cuma boleh 3-32 huruf, angka, - dan _.";
+    customIdInput.focus();
+    return;
+  }
+
+  savingCustomId = true;
+  saveCustomId.disabled = true;
+  saveCustomId.textContent = "Saving...";
+  customIdError.textContent = "";
+
+  try {
+    const response = await fetch(
+      "/api/loaders?id=" + encodeURIComponent(customIdLoader.id),
+      {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ customId }),
+      }
+    );
+    const data = await readJson(response);
+    const updated = data.loader || data;
+    loaders = loaders.map((item) => (item.id === customIdLoader.id ? updated : item));
+    closeCustomId();
+    renderLoaders();
+    setStatus("Custom ID saved.");
+  } catch (error) {
+    customIdError.textContent = error.message;
+  } finally {
+    savingCustomId = false;
+    saveCustomId.disabled = false;
+    setButtonContent(saveCustomId, "save", "Save ID");
+  }
 }
 
 async function publishLoader() {
@@ -180,7 +332,7 @@ async function publishLoader() {
     loaderName.focus();
     return;
   }
-  if (!source.trim()) {
+  if (!editingLoaderId && !source.trim()) {
     buildError.textContent = "main.lua is required.";
     mainSource.focus();
     return;
@@ -188,30 +340,42 @@ async function publishLoader() {
 
   publishing = true;
   publishButton.disabled = true;
-  publishButton.textContent = "Publishing...";
+  publishButton.textContent = editingLoaderId ? "Saving..." : "Publishing...";
   buildError.textContent = "";
 
   try {
-    const response = await fetch("/api/loaders", {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ name, source }),
-    });
+    const wasEditing = Boolean(editingLoaderId);
+    const response = await fetch(
+      wasEditing
+        ? "/api/loaders?id=" + encodeURIComponent(editingLoaderId)
+        : "/api/loaders",
+      {
+        method: wasEditing ? "PATCH" : "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ name, source }),
+      }
+    );
     const data = await readJson(response);
     const loader = data.loader || data;
-    loaders = [loader, ...loaders.filter((item) => item.id !== loader.id)];
+    loaders = wasEditing
+      ? loaders.map((item) => (item.id === loader.id ? loader : item))
+      : [loader, ...loaders.filter((item) => item.id !== loader.id)];
     searchInput.value = "";
     loaderName.value = "";
     mainSource.value = "";
     closeBuildPage();
     renderLoaders();
-    setStatus("Loader published.");
+    setStatus(wasEditing ? "Loader updated." : "Loader published.");
   } catch (error) {
     buildError.textContent = error.message;
   } finally {
     publishing = false;
     publishButton.disabled = false;
-    setButtonContent(publishButton, "rocket", "Publish");
+    if (editingLoaderId) {
+      setButtonContent(publishButton, "save", "Save");
+    } else {
+      setButtonContent(publishButton, "rocket", "Publish");
+    }
   }
 }
 
@@ -219,6 +383,9 @@ searchInput.addEventListener("input", renderLoaders);
 addButton.addEventListener("click", openBuildPage);
 cancelBuild.addEventListener("click", closeBuildPage);
 publishButton.addEventListener("click", publishLoader);
+cancelCustomId.addEventListener("click", closeCustomId);
+saveCustomId.addEventListener("click", saveCustomIdLoader);
+document.addEventListener("click", () => closeCardMenus());
 
 refreshIcons();
 loadLoaders();
