@@ -1,15 +1,15 @@
 // /files/v1/{id}.lua
 // Browser + proId -> loader page
 // Executor + proId -> proA.lua
-// Executor + mainId + valid token -> main.lua
-import { getLoaderSource, listLoaders } from "./_store.js";
+// Executor + mainId + one-time token -> main.lua
+import { consumeMainToken, getLoaderSource, listLoaders } from "./_store.js";
 import {
   escapeHtml,
   isBrowserRequest,
+  mainTokenUseKey,
   proASource,
   publicLoader,
   setNoStore,
-  verifyMainToken,
 } from "./_shared.js";
 
 function requestUrl(req) {
@@ -149,7 +149,8 @@ export default async function handler(req, res) {
     const mainLoader = loaders.find((loader) => loader.mainId === id);
     if (mainLoader) {
       if (browser) return sendHtml(res, 403, blockedPage());
-      if (!verifyMainToken(mainLoader, requestedToken(req))) {
+      const useKey = mainTokenUseKey(mainLoader, requestedToken(req));
+      if (!useKey || !(await consumeMainToken(useKey))) {
         return sendText(res, 403, "-- PROTECTION_BLOCKED\n");
       }
 
