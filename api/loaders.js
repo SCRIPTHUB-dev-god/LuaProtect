@@ -1,7 +1,13 @@
 // GET /api/loaders -> list published loaders for index.html
 // POST /api/loaders -> publish { name, source }
+// PATCH /api/loaders?id={proId} -> edit name/source atau custom ID
 // DELETE /api/loaders?id={proId} -> delete loader, proA system, and main.lua
-import { createLoader, deleteLoader, listLoaders } from "./_store.js";
+import {
+  createLoader,
+  deleteLoader,
+  listLoaders,
+  updateLoader,
+} from "./_store.js";
 import {
   parseJsonBody,
   publicLoader,
@@ -28,6 +34,20 @@ export default async function handler(req, res) {
       return res.status(201).json({ loader: item, ...item });
     }
 
+    if (req.method === "PATCH") {
+      const url = new URL(req.url || "/", "https://luau-pro.vercel.app");
+      const id = req.query?.id || url.searchParams.get("id") || "";
+      if (!id) return sendError(res, 400, "Loader id is required.");
+      const body = await parseJsonBody(req);
+      const loader = await updateLoader(String(id), {
+        name: body.name,
+        source: body.source ?? body.main ?? body.mainLua,
+        customId: body.customId,
+      });
+      const item = publicLoader(loader);
+      return res.status(200).json({ loader: item, ...item });
+    }
+
     if (req.method === "DELETE") {
       const url = new URL(req.url || "/", "https://luau-pro.vercel.app");
       const id = req.query?.id || url.searchParams.get("id") || "";
@@ -36,7 +56,7 @@ export default async function handler(req, res) {
       return res.status(200).json({ ok: true, deleted: publicLoader(deleted) });
     }
 
-    res.setHeader("Allow", "GET, POST, DELETE");
+    res.setHeader("Allow", "GET, POST, PATCH, DELETE");
     return sendError(res, 405, "Method not allowed.");
   } catch (error) {
     return sendError(
