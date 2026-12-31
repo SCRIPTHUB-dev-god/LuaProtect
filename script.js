@@ -71,6 +71,7 @@ let savingLoader = false;
 let allLoaderProjectId = null;
 let customIdTarget = null;
 let savingCustomId = false;
+let reprotectingLoaderId = null;
 let cardMenus = [];
 let activeTab = "home";
 let gameSupport = {
@@ -315,7 +316,7 @@ function updateProjectTypeFields() {
 
 function updateKeylessHint() {
   if (!keylessToggle || !keylessHint) return;
-  keylessHint.textContent = keylessToggle.checked ? "Uses the automatic key that changes every minute." : "Key system is coming soon. For now this project still uses the automatic key.";
+  keylessHint.textContent = keylessToggle.checked ? "Executor must support UNC and sUNC 90% or above." : "Key system is coming soon. For now executor must support UNC and sUNC 90% or above.";
 }
 
 function createMultiPlaceRow(value = "") {
@@ -678,6 +679,41 @@ function renderProjects() {
   refreshIcons();
 }
 
+
+async function reprotectLoaderItem(project, loader) {
+  if (reprotectingLoaderId) return;
+  const confirmed = window.confirm(
+    'Reprotect loader "' + loader.name + '"?\n\n' +
+    "If main.lua is only a loadstring, it will be replaced with the real script. " +
+    "The loader loadstring stays the same."
+  );
+  if (!confirmed) return;
+  reprotectingLoaderId = loader.id;
+  setStatus("Reprotecting loader...");
+  try {
+    const response = await fetch(
+      "/api/loaders?id=" + encodeURIComponent(loader.id),
+      {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ action: "reprotect" }),
+      }
+    );
+    const data = await readJson(response);
+    await loadProjects();
+    if (allLoaderPage && !allLoaderPage.hidden) renderAllLoaders();
+    setStatus(
+      data.sourceChanged
+        ? "Loader reprotected. Loadstring content replaced with main.lua."
+        : "Loader reprotected."
+    );
+  } catch (error) {
+    setStatus(error.message);
+  } finally {
+    reprotectingLoaderId = null;
+  }
+}
+
 function renderAllLoaders() {
   if (!allLoaderList || !allLoaderEmpty || !allLoaderSubtitle) return;
   const project = projectById(allLoaderProjectId);
@@ -710,6 +746,11 @@ function renderAllLoaders() {
         icon: "fingerprint",
         label: "Custom ID",
         onClick: () => openCustomId("loader", loader, project),
+      },
+      {
+        icon: "shield-check",
+        label: "Reprotect",
+        onClick: () => reprotectLoaderItem(project, loader),
       },
       {
         icon: "pencil",
