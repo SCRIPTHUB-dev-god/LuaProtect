@@ -436,32 +436,7 @@ end
 local b64chars = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/"
 local b64lookup = {}
 for i = 1, #b64chars do
-    b64lookup[b64chars:sub(i, i)] = i - 1
-end
-
-local function base64Decode(data)
-    data = data:gsub("%s", "")
-    local out = {}
-    local buffer = 0
-    local bits = 0
-    for i = 1, #data do
-        local char = data:sub(i, i)
-        if char == "=" then
-            break
-        end
-        local value = b64lookup[char]
-        if value == nil then
-            fail("ciphertext is broken")
-        end
-        buffer = buffer * 64 + value
-        bits = bits + 6
-        if bits >= 8 then
-            bits = bits - 8
-            out[#out + 1] = math.floor(buffer / (2 ^ bits)) % 256
-            buffer = buffer % (2 ^ bits)
-        end
-    end
-    return out
+    b64lookup[string.byte(b64chars, i)] = i - 1
 end
 
 local function hexDecode(hex)
@@ -472,7 +447,7 @@ local function hexDecode(hex)
     return out
 end
 
-local function rc4Decrypt(data, key)
+local function decryptCiphertext(data, key)
     local state = {}
     for i = 0, 255 do
         state[i] = i
@@ -487,15 +462,34 @@ local function rc4Decrypt(data, key)
     local b = 0
     local out = {}
     local chunk = {}
+    local buffer = 0
+    local bits = 0
     for i = 1, #data do
-        a = (a + 1) % 256
-        b = (b + state[a]) % 256
-        state[a], state[b] = state[b], state[a]
-        local streamByte = state[(state[a] + state[b]) % 256]
-        chunk[#chunk + 1] = bit32.bxor(data[i], streamByte)
-        if #chunk >= 1024 then
-            out[#out + 1] = string.char(table.unpack(chunk))
-            chunk = {}
+        local code = string.byte(data, i)
+        if code == 61 then
+            break
+        end
+        if code ~= 10 and code ~= 13 and code ~= 32 and code ~= 9 then
+            local value = b64lookup[code]
+            if value == nil then
+                fail("ciphertext is broken")
+            end
+            buffer = buffer * 64 + value
+            bits = bits + 6
+            if bits >= 8 then
+                bits = bits - 8
+                local byte = math.floor(buffer / (2 ^ bits)) % 256
+                buffer = buffer % (2 ^ bits)
+                a = (a + 1) % 256
+                b = (b + state[a]) % 256
+                state[a], state[b] = state[b], state[a]
+                local streamByte = state[(state[a] + state[b]) % 256]
+                chunk[#chunk + 1] = bit32.bxor(byte, streamByte)
+                if #chunk >= 1024 then
+                    out[#out + 1] = string.char(table.unpack(chunk))
+                    chunk = {}
+                end
+            end
         end
     end
     if #chunk > 0 then
@@ -504,19 +498,22 @@ local function rc4Decrypt(data, key)
     return table.concat(out)
 end
 
-local plain = rc4Decrypt(base64Decode(ciphertext), hexDecode(minuteKeyHex))
+local plain = decryptCiphertext(ciphertext, hexDecode(minuteKeyHex))
+ciphertext = nil
+minuteKeyHex = nil
+token = nil
 local enablePrint = ${loader.enablePrint === false ? "false" : "true"}
     and plain:sub(1, 1000):find(
         "--[[luau-pro-enable-print:false]]",
         1,
         true
     ) == nil
-ciphertext = nil
-minuteKeyHex = nil
-token = nil
 
 local mainFunction, loadError = loadstring(plain, "main.lua")
 plain = nil
+if type(collectgarbage) == "function" then
+    pcall(collectgarbage, "collect")
+end
 if not mainFunction then
     fail(loadError)
 end
