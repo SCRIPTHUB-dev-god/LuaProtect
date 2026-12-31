@@ -9,7 +9,7 @@ function blobAccess() {
 function assertStorage() {
   if (!process.env.BLOB_STORE_ID && !process.env.BLOB_READ_WRITE_TOKEN) {
     const error = new Error(
-      "Storage belum kehubung. Connect Blob Private ke project ini, terus redeploy."
+      "Storage is not connected. Connect a private Blob store to this project, then redeploy."
     );
     error.statusCode = 500;
     throw error;
@@ -67,8 +67,59 @@ function normalizeLoader(meta, pathname) {
     id: meta.proId || meta.id || folderId,
     proId: meta.proId || null,
     mainId: meta.mainId || null,
+    type: meta.type || "universal",
+    placeIds: Array.isArray(meta.placeIds) ? meta.placeIds : [],
+    fallbackType: meta.fallbackType || "kick",
+    fallbackText: meta.fallbackText || "",
     sourcePath: meta.sourcePath || "loaders/" + folderId + "/main.lua",
   };
+}
+
+const PROJECT_TYPES = ["universal", "one", "multi"];
+const FALLBACK_TYPES = ["kick", "notif", "print", "warn"];
+
+export function normalizeProjectSettings(input = {}, existing = {}) {
+  let type = input.type ?? existing.type ?? "universal";
+  if (!PROJECT_TYPES.includes(type)) {
+    const error = new Error("Project type is not valid.");
+    error.statusCode = 400;
+    throw error;
+  }
+
+  let rawPlaceIds = input.placeIds ?? existing.placeIds ?? [];
+  if (input.placeId !== undefined) rawPlaceIds = [input.placeId];
+  if (!Array.isArray(rawPlaceIds)) rawPlaceIds = [rawPlaceIds];
+
+  const placeIds = [...new Set(
+    rawPlaceIds.map((value) => String(value ?? "").trim()).filter(Boolean)
+  )];
+  for (const placeId of placeIds) {
+    if (!/^\d+$/.test(placeId)) {
+      const error = new Error("Place ID can only use numbers.");
+      error.statusCode = 400;
+      throw error;
+    }
+  }
+
+  if (type === "multi" && placeIds.length === 0) type = "universal";
+  if (type === "universal") placeIds.length = 0;
+  if (type === "one" && placeIds.length !== 1) {
+    const error = new Error("Place ID is required for One Game.");
+    error.statusCode = 400;
+    throw error;
+  }
+
+  const fallbackType = input.fallbackType ?? existing.fallbackType ?? "kick";
+  if (!FALLBACK_TYPES.includes(fallbackType)) {
+    const error = new Error("Fallback type is not valid.");
+    error.statusCode = 400;
+    throw error;
+  }
+  const fallbackText = String(
+    input.fallbackText ?? existing.fallbackText ?? ""
+  ).trim().slice(0, 500) || "This game is not supported.";
+
+  return { type, placeIds, fallbackType, fallbackText };
 }
 
 export async function listLoaders() {
@@ -93,14 +144,14 @@ export async function listLoaders() {
   );
 }
 
-export async function createLoader({ name, source }) {
+export async function createLoader({ name, source, type, placeId, placeIds, fallbackType, fallbackText }) {
   assertStorage();
 
   const cleanName = String(name || "").trim();
   const cleanSource = String(source || "");
 
   if (!cleanName) {
-    const error = new Error("Loader name is required.");
+    const error = new Error("Project name is required.");
     error.statusCode = 400;
     throw error;
   }
@@ -109,6 +160,7 @@ export async function createLoader({ name, source }) {
     error.statusCode = 400;
     throw error;
   }
+  const settings = normalizeProjectSettings({ type, placeId, placeIds, fallbackType, fallbackText });
 
   const existing = await listLoaders();
   const usedIds = new Set(
@@ -125,7 +177,7 @@ export async function createLoader({ name, source }) {
     const sourcePath = "loaders/" + proId + "/main-" + mainId + ".lua";
     const metaPath = "loaders/" + proId + "/meta.json";
     const loader = {
-      version: 5,
+      version: 4,
       id: proId,
       proId,
       mainId,
@@ -133,6 +185,7 @@ export async function createLoader({ name, source }) {
       proFile: "proA.lua",
       mainFile: "main.lua",
       sourcePath,
+      ...settings,
       createdAt: new Date().toISOString(),
     };
 
@@ -180,7 +233,7 @@ export async function deleteLoader(id) {
     null;
 
   if (!loader) {
-    const error = new Error("Loader not found.");
+    const error = new Error("Project not found.");
     error.statusCode = 404;
     throw error;
   }
@@ -201,9 +254,9 @@ export async function deleteLoader(id) {
   return loader;
 }
 
-// Edit loader: ganti nama, ganti isi main.lua, atau ganti proId jadi
-// custom ID. Source lama tidak pernah dikirim ke browser dari sini.
-export async function updateLoader(id, { name, source, customId } = {}) {
+// Edit a project: change the name, main.lua source, project settings,
+// or proId into a custom ID. The old source is never sent to the browser.
+export async function updateLoader(id, { name, source, customId, type, placeId, placeIds, fallbackType, fallbackText } = {}) {
   assertStorage();
 
   const loaders = await listLoaders();
@@ -213,19 +266,19 @@ export async function updateLoader(id, { name, source, customId } = {}) {
     null;
 
   if (!loader) {
-    const error = new Error("Loader not found.");
+    const error = new Error("Project not found.");
     error.statusCode = 404;
     throw error;
   }
   if (!loader.proId || !loader.mainId) {
-    const error = new Error("Loader format lama, publish ulang dulu.");
+    const error = new Error("This project uses an old format. Publish it again first.");
     error.statusCode = 400;
     throw error;
   }
 
   const cleanName = name === undefined ? loader.name : String(name || "").trim();
   if (!cleanName) {
-    const error = new Error("Loader name is required.");
+    const error = new Error("Project name is required.");
     error.statusCode = 400;
     throw error;
   }
@@ -235,7 +288,7 @@ export async function updateLoader(id, { name, source, customId } = {}) {
       ? loader.proId
       : String(customId).trim();
   if (!/^[A-Za-z0-9_-]{3,32}$/.test(nextProId)) {
-    const error = new Error("Custom ID cuma boleh 3-32 huruf, angka, - dan _.");
+    const error = new Error("Custom ID can only use 3-32 letters, numbers, - and _.");
     error.statusCode = 400;
     throw error;
   }
@@ -248,11 +301,15 @@ export async function updateLoader(id, { name, source, customId } = {}) {
           [item.id, item.proId, item.mainId].filter(Boolean).includes(nextProId)
       ))
   ) {
-    const error = new Error("Custom ID sudah dipakai.");
+    const error = new Error("Custom ID is already used.");
     error.statusCode = 409;
     throw error;
   }
 
+  const settings = normalizeProjectSettings(
+    { type, placeId, placeIds, fallbackType, fallbackText },
+    loader
+  );
   const hasNewSource = typeof source === "string" && source.trim() !== "";
   const sourceText = hasNewSource ? source : await readText(loader.sourcePath);
   if (sourceText === null) {
@@ -267,6 +324,7 @@ export async function updateLoader(id, { name, source, customId } = {}) {
   const { keys, ...loaderWithoutKeys } = loader;
   const updated = {
     ...loaderWithoutKeys,
+    ...settings,
     version: 5,
     id: nextProId,
     proId: nextProId,
@@ -284,7 +342,7 @@ export async function updateLoader(id, { name, source, customId } = {}) {
   } catch (error) {
     const message = String(error?.message || error);
     if (moving && /already exists|allowOverwrite|precondition/i.test(message)) {
-      const conflict = new Error("Custom ID sudah dipakai.");
+      const conflict = new Error("Custom ID is already used.");
       conflict.statusCode = 409;
       throw conflict;
     }
@@ -311,8 +369,8 @@ export async function updateLoader(id, { name, source, customId } = {}) {
   return updated;
 }
 
-// Tanda sekali pakai buat token unlock. Pemakaian pertama nulis tanda
-// di storage, pemakaian kedua dengan tanda yang sama ditolak.
+// One-time mark for an unlock token. The first use writes the mark to
+// storage, and a second use with the same mark is rejected.
 export async function consumeUnlockUse(useKey) {
   assertStorage();
   try {
