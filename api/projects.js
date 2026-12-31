@@ -1,7 +1,7 @@
 // GET    /api/projects
-// POST   /api/projects
-// PATCH  /api/projects?id={projectId}
-// DELETE /api/projects?id={projectId}
+// POST   /api/projects          admin key required
+// PATCH  /api/projects?id={id}  admin key required
+// DELETE /api/projects?id={id}  admin key required
 import {
   createProject,
   deleteProject,
@@ -11,6 +11,7 @@ import {
 import {
   parseJsonBody,
   publicProject,
+  requireAdmin,
   sendError,
   setNoStore,
 } from "./_shared.js";
@@ -25,6 +26,8 @@ export default async function handler(req, res) {
         projects: projects.map(publicProject),
       });
     }
+
+    if (!requireAdmin(req, res)) return;
 
     if (req.method === "POST") {
       const body = await parseJsonBody(req);
