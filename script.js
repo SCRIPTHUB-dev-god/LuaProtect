@@ -11,6 +11,15 @@ const emptyState = document.getElementById("emptyState");
 const statusText = document.getElementById("statusText");
 const buildTitle = document.getElementById("buildTitle");
 const buildDescription = document.getElementById("buildDescription");
+const projectType = document.getElementById("projectType");
+const oneGameFields = document.getElementById("oneGameFields");
+const multiGameFields = document.getElementById("multiGameFields");
+const fallbackFields = document.getElementById("fallbackFields");
+const onePlaceId = document.getElementById("onePlaceId");
+const multiPlaceList = document.getElementById("multiPlaceList");
+const newPlaceButton = document.getElementById("newPlaceButton");
+const fallbackType = document.getElementById("fallbackType");
+const fallbackText = document.getElementById("fallbackText");
 const customIdPage = document.getElementById("customIdPage");
 const customIdInput = document.getElementById("customIdInput");
 const customIdError = document.getElementById("customIdError");
@@ -26,7 +35,7 @@ const tabViews = {
   dashboard: document.getElementById("dashboardView"),
   project: document.getElementById("projectView"),
   loader: document.getElementById("loaderView"),
-  protect: document.getElementById("protectView"),
+  docs: document.getElementById("docsView"),
 };
 const sideTabs = document.querySelectorAll(".side-tab");
 
@@ -124,6 +133,134 @@ function setupMagneticButton() {
   });
 }
 
+function projectTypeLabel(loader) {
+  const placeIds = Array.isArray(loader.placeIds) ? loader.placeIds : [];
+  if (loader.type === "one") {
+    return "One Game" + (placeIds[0] ? " - Place ID " + placeIds[0] : "");
+  }
+  if (loader.type === "multi") {
+    return "Multi Game - " + placeIds.length + (placeIds.length === 1 ? " place" : " places");
+  }
+  return "Universal";
+}
+
+function updateProjectTypeFields() {
+  const type = projectType.value;
+  oneGameFields.hidden = type !== "one";
+  multiGameFields.hidden = type !== "multi";
+  fallbackFields.hidden = type === "universal";
+}
+
+function createMultiPlaceRow(value = "") {
+  const row = document.createElement("div");
+  row.className = "multi-place-row";
+
+  const wrap = document.createElement("label");
+  wrap.className = "place-input-wrap";
+
+  const input = document.createElement("input");
+  input.className = "multi-place-input";
+  input.type = "text";
+  input.inputMode = "numeric";
+  input.placeholder = "Place ID";
+  input.autocomplete = "off";
+  input.value = value;
+
+  const clearButton = document.createElement("button");
+  clearButton.className = "clear-place-button";
+  clearButton.type = "button";
+  clearButton.setAttribute("aria-label", "Clear Place ID");
+  const clearIcon = document.createElement("i");
+  clearIcon.setAttribute("data-lucide", "circle-x");
+  clearButton.append(clearIcon);
+  clearButton.addEventListener("click", () => {
+    input.value = "";
+    input.focus();
+  });
+
+  const removeButton = document.createElement("button");
+  removeButton.className = "remove-place-button";
+  removeButton.type = "button";
+  removeButton.setAttribute("aria-label", "Remove Place ID");
+  const removeIcon = document.createElement("i");
+  removeIcon.setAttribute("data-lucide", "x");
+  removeButton.append(removeIcon);
+  removeButton.addEventListener("click", () => {
+    row.remove();
+  });
+
+  wrap.append(input, clearButton);
+  row.append(wrap, removeButton);
+  multiPlaceList.append(row);
+  refreshIcons();
+  return input;
+}
+
+function setMultiPlaceValues(values) {
+  multiPlaceList.replaceChildren();
+  for (const value of values || []) {
+    createMultiPlaceRow(String(value));
+  }
+}
+
+function resetProjectSettings() {
+  projectType.value = "universal";
+  onePlaceId.value = "";
+  setMultiPlaceValues([]);
+  fallbackType.value = "kick";
+  fallbackText.value = "";
+  updateProjectTypeFields();
+}
+
+function fillProjectSettings(loader) {
+  projectType.value = loader.type || "universal";
+  onePlaceId.value =
+    loader.type === "one" && Array.isArray(loader.placeIds)
+      ? loader.placeIds[0] || ""
+      : "";
+  setMultiPlaceValues(loader.type === "multi" ? loader.placeIds || [] : []);
+  fallbackType.value = loader.fallbackType || "kick";
+  fallbackText.value = loader.fallbackText || "";
+  updateProjectTypeFields();
+}
+
+function collectProjectSettings() {
+  const originalType = projectType.value;
+  let type = originalType;
+  let placeIds = [];
+
+  if (type === "one") {
+    const placeId = onePlaceId.value.trim();
+    if (!/^\d+$/.test(placeId)) {
+      throw new Error("Place ID is required for One Game.");
+    }
+    placeIds = [placeId];
+  }
+
+  if (type === "multi") {
+    const values = [...multiPlaceList.querySelectorAll(".multi-place-input")].map(
+      (input) => input.value.trim()
+    );
+    placeIds = [...new Set(values.filter(Boolean))];
+    for (const placeId of placeIds) {
+      if (!/^\d+$/.test(placeId)) {
+        throw new Error("Place ID can only use numbers.");
+      }
+    }
+    if (placeIds.length === 0) type = "universal";
+  }
+
+  return {
+    settings: {
+      type,
+      placeIds: type === "universal" ? [] : placeIds,
+      fallbackType: fallbackType.value,
+      fallbackText: fallbackText.value.trim(),
+    },
+    convertedToUniversal: originalType === "multi" && type === "universal",
+  };
+}
+
 function closeCardMenus(except = null) {
   for (const menu of cardMenus) {
     if (menu !== except) menu.hidden = true;
@@ -135,7 +272,10 @@ function renderLoaders() {
   const visible = loaders.filter((loader) => {
     return (
       loader.name.toLowerCase().includes(query) ||
-      loader.id.toLowerCase().includes(query)
+      loader.id.toLowerCase().includes(query) ||
+      String(loader.type || "universal").includes(query) ||
+      (Array.isArray(loader.placeIds) &&
+        loader.placeIds.some((placeId) => String(placeId).includes(query)))
     );
   });
 
@@ -146,7 +286,7 @@ function renderLoaders() {
   const emptyIcon = document.createElement("i");
   emptyIcon.setAttribute("data-lucide", "package-open");
   const emptyText = document.createElement("span");
-  emptyText.textContent = loaders.length ? "No loader found." : "No loader yet.";
+  emptyText.textContent = loaders.length ? "No project found." : "No project yet.";
   emptyState.append(emptyIcon, emptyText);
 
   for (const loader of visible) {
@@ -162,7 +302,7 @@ function renderLoaders() {
     const gearButton = document.createElement("button");
     gearButton.className = "gear-button";
     gearButton.type = "button";
-    gearButton.setAttribute("aria-label", "Loader menu");
+    gearButton.setAttribute("aria-label", "Project menu");
     const gearIcon = document.createElement("i");
     gearIcon.setAttribute("data-lucide", "settings");
     gearButton.append(gearIcon);
@@ -208,6 +348,10 @@ function renderLoaders() {
     id.className = "loader-id";
     id.textContent = loader.id;
 
+    const meta = document.createElement("p");
+    meta.className = "loader-meta";
+    meta.textContent = projectTypeLabel(loader);
+
     const output = document.createElement("textarea");
     output.className = "loadstring";
     output.readOnly = true;
@@ -241,7 +385,7 @@ function renderLoaders() {
 
     deleteButton.addEventListener("click", async () => {
       const confirmed = window.confirm(
-        'Delete loader "' + loader.name + '"?\nproA.lua and main.lua will be deleted too.'
+        'Delete project "' + loader.name + '"?\nIts protection and main files will be deleted too.'
       );
       if (!confirmed) return;
 
@@ -258,7 +402,7 @@ function renderLoaders() {
         await readJson(response);
         loaders = loaders.filter((item) => item.id !== loader.id);
         renderLoaders();
-        setStatus("Loader deleted.");
+        setStatus("Project deleted.");
       } catch (error) {
         copyButton.disabled = false;
         deleteButton.disabled = false;
@@ -268,7 +412,7 @@ function renderLoaders() {
     });
 
     actions.append(copyButton, deleteButton);
-    card.append(cardHead, cardMenu, id, output, actions);
+    card.append(cardHead, cardMenu, id, meta, output, actions);
     loaderList.append(card);
   }
 
@@ -292,11 +436,12 @@ async function loadLoaders() {
 
 function openBuildPage() {
   editingLoaderId = null;
-  buildTitle.textContent = "Build Loader";
-  buildDescription.textContent = "Add a loader name and main.lua, then publish.";
+  buildTitle.textContent = "Create Project";
+  buildDescription.textContent = "Add a project name, choose a type, then add main.lua.";
   loaderName.value = "";
   mainSource.value = "";
   mainSource.placeholder = "-- main.lua";
+  resetProjectSettings();
   setButtonContent(publishButton, "rocket", "Publish");
   buildPage.hidden = false;
   buildError.textContent = "";
@@ -306,12 +451,13 @@ function openBuildPage() {
 
 function openEditLoader(loader) {
   editingLoaderId = loader.id;
-  buildTitle.textContent = "Edit Loader";
+  buildTitle.textContent = "Edit Project";
   buildDescription.textContent =
-    "The current source is hidden so your original main stays private. Leave main.lua empty if you only want to rename it.";
+    "The current source is hidden so your original main stays private. Leave main.lua empty if you only want to change the project settings.";
   loaderName.value = loader.name;
   mainSource.value = "";
   mainSource.placeholder = "Paste the new main.lua here";
+  fillProjectSettings(loader);
   setButtonContent(publishButton, "save", "Save");
   buildPage.hidden = false;
   buildError.textContent = "";
@@ -325,9 +471,10 @@ function closeBuildPage() {
     mainSource.value = "";
   }
   editingLoaderId = null;
-  buildTitle.textContent = "Build Loader";
-  buildDescription.textContent = "Add a loader name and main.lua, then publish.";
+  buildTitle.textContent = "Create Project";
+  buildDescription.textContent = "Add a project name, choose a type, then add main.lua.";
   mainSource.placeholder = "-- main.lua";
+  resetProjectSettings();
   setButtonContent(publishButton, "rocket", "Publish");
   buildPage.hidden = true;
   buildError.textContent = "";
@@ -395,13 +542,21 @@ async function publishLoader() {
   const source = mainSource.value;
 
   if (!name) {
-    buildError.textContent = "Loader name is required.";
+    buildError.textContent = "Project name is required.";
     loaderName.focus();
     return;
   }
   if (!editingLoaderId && !source.trim()) {
     buildError.textContent = "main.lua is required.";
     mainSource.focus();
+    return;
+  }
+
+  let collected;
+  try {
+    collected = collectProjectSettings();
+  } catch (error) {
+    buildError.textContent = error.message;
     return;
   }
 
@@ -419,7 +574,7 @@ async function publishLoader() {
       {
         method: wasEditing ? "PATCH" : "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ name, source }),
+        body: JSON.stringify({ name, source, ...collected.settings }),
       }
     );
     const data = await readJson(response);
@@ -432,7 +587,13 @@ async function publishLoader() {
     mainSource.value = "";
     closeBuildPage();
     renderLoaders();
-    setStatus(wasEditing ? "Loader updated." : "Loader published.");
+    setStatus(
+      collected.convertedToUniversal
+        ? "Multi Game had no Place ID, so the project was saved as Universal."
+        : wasEditing
+          ? "Project updated."
+          : "Project published."
+    );
   } catch (error) {
     buildError.textContent = error.message;
   } finally {
@@ -450,6 +611,11 @@ searchInput.addEventListener("input", renderLoaders);
 addButton.addEventListener("click", openBuildPage);
 cancelBuild.addEventListener("click", closeBuildPage);
 publishButton.addEventListener("click", publishLoader);
+projectType.addEventListener("change", updateProjectTypeFields);
+newPlaceButton.addEventListener("click", () => {
+  const input = createMultiPlaceRow();
+  input.focus();
+});
 cancelCustomId.addEventListener("click", closeCustomId);
 saveCustomId.addEventListener("click", saveCustomIdLoader);
 menuButton.addEventListener("click", openSideMenu);
@@ -471,6 +637,7 @@ document.addEventListener("keydown", (event) => {
 });
 
 setupMagneticButton();
+updateProjectTypeFields();
 setActiveTab("home");
 refreshIcons();
 loadLoaders();
