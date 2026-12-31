@@ -97,9 +97,21 @@ async function deleteFolder(prefix) {
   if (pathnames.length) await del(pathnames);
 }
 
-function newVersionId() {
-  const stamp = new Date().toISOString().replace(/\D/g, "").slice(0, 17);
-  return stamp + "-" + inviteId(10);
+async function nextVersionId(kind, id) {
+  const blobs = await listAll("database/" + kind + "/" + id + "/versions/");
+  let latestStamp = 0n;
+  for (const blob of blobs) {
+    const version = blob.pathname.split("/").pop().replace(/\.json$/, "");
+    const stamp = version.split("-")[0];
+    if (/^\d+$/.test(stamp) && BigInt(stamp) > latestStamp) {
+      latestStamp = BigInt(stamp);
+    }
+  }
+  let candidate = BigInt(
+    new Date().toISOString().replace(/\D/g, "").slice(0, 17)
+  );
+  if (candidate <= latestStamp) candidate = latestStamp + 1n;
+  return candidate.toString().padStart(17, "0") + "-" + inviteId(10);
 }
 
 function sourceHash(source) {
@@ -216,117 +228,134 @@ function pseudoLoaderFromLegacy(loader) {
   };
 }
 
-async function readMetaList(prefix, normalize) {
-  const blobs = await listAll(prefix);
-  const items = [];
-  for (const blob of blobs) {
-    if (!blob.pathname.endsWith("/meta.json")) continue;
-    const text = await readText(blob.pathname);
-    if (!text) continue;
-    try {
-      items.push(normalize(JSON.parse(text), blob.pathname));
-    } catch {
-      // Skip a broken meta file instead of breaking the whole list.
-    }
+async function readJsonPath(pathname) {
+  const text = await readText(pathname);
+  if (!text) return null;
+  try {
+    return JSON.parse(text);
+  } catch {
+    return null;
   }
-  return items;
 }
 
-async function readVersionRecords(prefix) {
-  const blobs = await listAll(prefix);
-  const records = [];
-  for (const blob of blobs) {
-    if (!blob.pathname.includes("/versions/")) continue;
-    if (!blob.pathname.endsWith(".json")) continue;
-    const text = await readText(blob.pathname);
-    if (!text) continue;
-    try {
-      const record = JSON.parse(text);
-      records.push({ ...record, pathname: blob.pathname });
-    } catch {
-      // Skip a broken version record.
-    }
-  }
-  return records.sort((a, b) =>
-    String(a.version || "").localeCompare(String(b.version || ""))
+async function readMetaBlobs(blobs, normalize) {
+  const metaBlobs = blobs.filter((blob) => blob.pathname.endsWith("/meta.json"));
+  const items = await Promise.all(
+    metaBlobs.map(async (blob) => {
+      const meta = await readJsonPath(blob.pathname);
+      return meta ? normalize(meta, blob.pathname) : null;
+    })
   );
+  return items.filter(Boolean);
 }
 
-function latestRecordById(records, getId) {
+function latestVersionPathById(blobs) {
   const latest = new Map();
-  for (const record of records) {
-    const id = getId(record);
-    if (id) latest.set(id, record);
+  for (const blob of blobs) {
+    const parts = blob.pathname.split("/");
+    if (parts.length !== 5 || parts[3] !== "versions") continue;
+    if (!parts[4].endsWith(".json")) continue;
+    const id = parts[2];
+    const version = parts[4].slice(0, -5);
+    const current = latest.get(id);
+    if (!current || version > current.version) {
+      latest.set(id, { version, pathname: blob.pathname });
+    }
   }
   return latest;
+}
+
+async function pruneOldVersions(kind, id, keep = 3) {
+  const prefix = "database/" + kind + "/" + id + "/versions/";
+  const blobs = await listAll(prefix);
+  const versions = blobs
+    .filter((blob) => blob.pathname.endsWith(".json"))
+    .sort((a, b) => b.pathname.localeCompare(a.pathname));
+  const oldPathnames = versions.slice(keep).map((blob) => blob.pathname);
+  if (oldPathnames.length) await del(oldPathnames);
 }
 
 async function loadDatabase() {
   assertStorage();
 
-  const [projectMetas, loaderMetas, projectVersions, loaderVersions] =
+  const [projectBlobs, loaderBlobs, projectVersionBlobs, loaderVersionBlobs] =
     await Promise.all([
-      readMetaList("projects/", normalizeProjectMeta),
-      readMetaList("loaders/", normalizeLoaderMeta),
-      readVersionRecords("database/projects/"),
-      readVersionRecords("database/loaders/"),
+      listAll("projects/"),
+      listAll("loaders/"),
+      listAll("database/projects/"),
+      listAll("database/loaders/"),
     ]);
 
-  const latestProjectVersion = latestRecordById(
-    projectVersions,
-    (record) => record.project?.id || record.id
-  );
-  const latestLoaderVersion = latestRecordById(
-    loaderVersions,
-    (record) => record.loader?.proId || record.proId || record.id
-  );
+  const [projectMetas, loaderMetas] = await Promise.all([
+    readMetaBlobs(projectBlobs, normalizeProjectMeta),
+    readMetaBlobs(loaderBlobs, normalizeLoaderMeta),
+  ]);
+
+  const latestProjectVersion = latestVersionPathById(projectVersionBlobs);
+  const latestLoaderVersion = latestVersionPathById(loaderVersionBlobs);
 
   const projectsById = new Map();
   for (const meta of projectMetas) projectsById.set(meta.id, meta);
-  for (const [id, record] of latestProjectVersion) {
-    const base = projectsById.get(id) || {};
-    projectsById.set(
-      id,
-      normalizeProjectMeta(
-        {
-          ...base,
-          ...(record.project || {}),
-          id,
-          sourceVersion: record.version,
-          updatedAt: record.createdAt || record.project?.updatedAt,
-        },
-        "projects/" + id + "/meta.json"
-      )
-    );
-  }
+
+  const staleProjects = [...latestProjectVersion.entries()].filter(
+    ([id, latest]) => projectsById.get(id)?.sourceVersion !== latest.version
+  );
+  await Promise.all(
+    staleProjects.map(async ([id, latest]) => {
+      const record = await readJsonPath(latest.pathname);
+      if (!record) return;
+      const base = projectsById.get(id) || {};
+      projectsById.set(
+        id,
+        normalizeProjectMeta(
+          {
+            ...base,
+            ...(record.project || {}),
+            id,
+            sourceVersion: record.version || latest.version,
+            updatedAt: record.createdAt || record.project?.updatedAt,
+          },
+          "projects/" + id + "/meta.json"
+        )
+      );
+    })
+  );
 
   const loadersById = new Map();
   const sourceByLoaderId = new Map();
   for (const meta of loaderMetas) {
     loadersById.set(meta.proId || meta.id, meta);
   }
-  for (const [id, record] of latestLoaderVersion) {
-    const base = loadersById.get(id) || {};
-    const loader = normalizeLoaderMeta(
-      {
-        ...base,
-        ...(record.loader || {}),
-        id,
-        proId: id,
-        sourcePath: record.pathname,
-        sourceVersion: record.version,
-        sourceVersionPath: record.pathname,
-        sourceHash: record.sourceHash || null,
-        sourceLength: record.sourceLength ?? null,
-        updatedAt: record.createdAt || record.loader?.updatedAt,
-      },
-      "loaders/" + id + "/meta.json"
-    );
-    loadersById.set(id, loader);
-    if (typeof record.source === "string") {
-      sourceByLoaderId.set(id, record.source);
-    }
-  }
+
+  const staleLoaders = [...latestLoaderVersion.entries()].filter(
+    ([id, latest]) => loadersById.get(id)?.sourceVersion !== latest.version
+  );
+  await Promise.all(
+    staleLoaders.map(async ([id, latest]) => {
+      const record = await readJsonPath(latest.pathname);
+      if (!record) return;
+      const base = loadersById.get(id) || {};
+      const loader = normalizeLoaderMeta(
+        {
+          ...base,
+          ...(record.loader || {}),
+          id,
+          proId: id,
+          sourcePath: latest.pathname,
+          sourceVersion: record.version || latest.version,
+          sourceVersionPath: latest.pathname,
+          sourceHash: record.sourceHash || null,
+          sourceLength: record.sourceLength ?? null,
+          updatedAt: record.createdAt || record.loader?.updatedAt,
+        },
+        "loaders/" + id + "/meta.json"
+      );
+      loadersById.set(id, loader);
+      if (typeof record.source === "string") {
+        sourceByLoaderId.set(id, record.source);
+      }
+    })
+  );
 
   let loaders = [...loadersById.values()];
   const legacyLoaders = loaders.filter((loader) => !loader.projectId);
@@ -354,7 +383,7 @@ async function loadDatabase() {
 }
 
 async function writeProjectVersion(project) {
-  const version = newVersionId();
+  const version = await nextVersionId("projects", project.id);
   const now = new Date().toISOString();
   const savedProject = {
     ...project,
@@ -395,11 +424,12 @@ async function writeProjectVersion(project) {
     JSON.stringify(savedProject, null, 2),
     true
   );
+  await pruneOldVersions("projects", savedProject.id);
   return savedProject;
 }
 
 async function writeLoaderVersion(loader, source) {
-  const version = newVersionId();
+  const version = await nextVersionId("loaders", loader.proId);
   const now = new Date().toISOString();
   const versionPath =
     "database/loaders/" + loader.proId + "/versions/" + version + ".json";
@@ -455,6 +485,7 @@ async function writeLoaderVersion(loader, source) {
     JSON.stringify(savedLoader, null, 2),
     true
   );
+  await pruneOldVersions("loaders", savedLoader.proId);
   return savedLoader;
 }
 
@@ -792,17 +823,54 @@ export async function deleteLoader(id) {
 }
 
 export async function getLoader(id) {
+  assertStorage();
+  const loaderId = String(id || "");
+  if (/^[A-Za-z0-9_-]+$/.test(loaderId)) {
+    const [meta, versionBlobs] = await Promise.all([
+      readJsonPath("loaders/" + loaderId + "/meta.json"),
+      listAll("database/loaders/" + loaderId + "/versions/"),
+    ]);
+    const latest = latestVersionPathById(versionBlobs).get(loaderId) || null;
+    if (meta || latest) {
+      let loader = meta
+        ? normalizeLoaderMeta(meta, "loaders/" + loaderId + "/meta.json")
+        : null;
+      if (latest && loader?.sourceVersion !== latest.version) {
+        const record = await readJsonPath(latest.pathname);
+        if (record) {
+          loader = normalizeLoaderMeta(
+            {
+              ...(loader || {}),
+              ...(record.loader || {}),
+              id: loaderId,
+              proId: loaderId,
+              sourcePath: latest.pathname,
+              sourceVersion: record.version || latest.version,
+              sourceVersionPath: latest.pathname,
+              sourceHash: record.sourceHash || null,
+              sourceLength: record.sourceLength ?? null,
+              updatedAt: record.createdAt || record.loader?.updatedAt,
+            },
+            "loaders/" + loaderId + "/meta.json"
+          );
+        }
+      }
+      if (loader) {
+        return loader.projectId ? loader : pseudoLoaderFromLegacy(loader);
+      }
+    }
+  }
   const database = await loadDatabase();
   return (
-    database.loaders.find((loader) => loader.proId === id) ||
-    database.loaders.find((loader) => loader.id === id) ||
+    database.loaders.find((loader) => loader.proId === loaderId) ||
+    database.loaders.find((loader) => loader.id === loaderId) ||
     null
   );
 }
 
 export async function getLoaderByProId(proId) {
-  const database = await loadDatabase();
-  return database.loaders.find((loader) => loader.proId === proId) || null;
+  const loader = await getLoader(proId);
+  return loader && loader.proId === proId ? loader : null;
 }
 
 export async function getLoaderByMainId(mainId) {
