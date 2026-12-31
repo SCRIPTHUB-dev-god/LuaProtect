@@ -1,7 +1,7 @@
 // GET    /api/loaders?projectId={projectId}
-// POST   /api/loaders
-// PATCH  /api/loaders?id={loaderId}
-// DELETE /api/loaders?id={loaderId}
+// POST   /api/loaders          admin key required
+// PATCH  /api/loaders?id={id}  admin key required
+// DELETE /api/loaders?id={id}  admin key required
 import {
   createLoader,
   deleteLoader,
@@ -12,6 +12,7 @@ import {
 import {
   parseJsonBody,
   publicLoader,
+  requireAdmin,
   sendError,
   setNoStore,
 } from "./_shared.js";
@@ -35,6 +36,8 @@ export default async function handler(req, res) {
         loaders: loaders.map(publicLoader),
       });
     }
+
+    if (!requireAdmin(req, res)) return;
 
     if (req.method === "POST") {
       const body = await parseJsonBody(req);
