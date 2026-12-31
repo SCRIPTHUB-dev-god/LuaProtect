@@ -1,52 +1,86 @@
+// GET /api/loaders -> list loaders
+// POST /api/loaders -> create loader, save main.lua as a new database version
+// PATCH /api/loaders?id={id} -> edit loader, custom ID, or action reprotect
+// DELETE /api/loaders?id={id} -> delete loader and all saved versions
 import {
-  getLoader,
-  getLoaderEditSource,
-  getLoaderSource,
+  createLoader,
+  deleteLoader,
+  listLoaders,
+  reprotectLoader,
+  updateLoader,
 } from "./_store.js";
-import { publicLoader, sendError, setNoStore } from "./_shared.js";
+import {
+  parseJsonBody,
+  publicLoader,
+  sendError,
+  setNoStore,
+} from "./_shared.js";
 
-const ENABLE_PRINT_OFF_MARKER = "--[[luau-pro-enable-print:false]]";
+function loaderResponse(loader) {
+  const item = publicLoader(loader);
+  return {
+    loader: item,
+    ...item,
+    sourceVersion: loader.sourceVersion || null,
+    sourceHash: loader.sourceHash || null,
+    updatedAt: loader.updatedAt || null,
+    reprotected: Boolean(loader.reprotected),
+    sourceChanged: Boolean(loader.sourceChanged),
+  };
+}
 
 export default async function handler(req, res) {
   setNoStore(res);
-
   try {
-    if (req.method !== "GET") {
-      res.setHeader("Allow", "GET");
-      return sendError(res, 405, "Method not allowed.");
+    if (req.method === "GET") {
+      const loaders = await listLoaders();
+      return res.status(200).json({ loaders: loaders.map(publicLoader) });
     }
 
-    const url = new URL(req.url || "/", "https://luau-pro.vercel.app");
-    const id = String(req.query?.id || url.searchParams.get("id") || "");
-    if (!id) return sendError(res, 400, "Loader id is required.");
-
-    const loader = await getLoader(id);
-    if (!loader) return sendError(res, 404, "Loader not found.");
-
-    const storedSource = await getLoaderSource(loader);
-    if (typeof storedSource !== "string") {
-      return sendError(res, 404, "main.lua not found.");
+    if (req.method === "POST") {
+      const body = await parseJsonBody(req);
+      const loader = await createLoader({
+        projectId: body.projectId,
+        name: body.name,
+        source: body.source ?? body.main ?? body.mainLua ?? "",
+        supportAll: body.supportAll,
+        placeIds: body.placeIds,
+        enablePrint: body.enablePrint,
+      });
+      return res.status(201).json(loaderResponse(loader));
     }
 
-    const enablePrint =
-      loader.enablePrint !== false &&
-      !storedSource.startsWith(ENABLE_PRINT_OFF_MARKER);
-    const runtimeSource = storedSource.startsWith(ENABLE_PRINT_OFF_MARKER)
-      ? storedSource.slice(ENABLE_PRINT_OFF_MARKER.length).replace(/^\r?\n/, "")
-      : storedSource;
-    const editSource = await getLoaderEditSource(loader);
-    const source = editSource || runtimeSource;
+    if (req.method === "PATCH") {
+      const url = new URL(req.url || "/", "https://luau-pro.vercel.app");
+      const id = req.query?.id || url.searchParams.get("id") || "";
+      if (!id) return sendError(res, 400, "Loader id is required.");
+      const body = await parseJsonBody(req);
+      if (body.action === "reprotect") {
+        const loader = await reprotectLoader(String(id));
+        return res.status(200).json(loaderResponse(loader));
+      }
+      const loader = await updateLoader(String(id), {
+        projectId: body.projectId,
+        name: body.name,
+        source: body.source ?? body.main ?? body.mainLua,
+        supportAll: body.supportAll,
+        placeIds: body.placeIds,
+        enablePrint: body.enablePrint,
+        customId: body.customId,
+      });
+      return res.status(200).json(loaderResponse(loader));
+    }
 
-    return res.status(200).json({
-      loader: { ...publicLoader(loader), enablePrint },
-      source,
-      editSource,
-      isLoadstring: Boolean(editSource),
-      enablePrint,
-      sourceVersion: loader.sourceVersion || null,
-      sourceHash: loader.sourceHash || null,
-      updatedAt: loader.updatedAt || null,
-    });
+    if (req.method === "DELETE") {
+      const url = new URL(req.url || "/", "https://luau-pro.vercel.app");
+      const id = req.query?.id || url.searchParams.get("id") || "";
+      if (!id) return sendError(res, 400, "Loader id is required.");
+      const deleted = await deleteLoader(String(id));
+      return res.status(200).json({ ok: true, deleted: publicLoader(deleted) });
+    }
+
+    res.setHeader("Allow", "GET, POST, PATCH, DELETE");
+    return sendError(res, 405, "Method not allowed.");
   } catch (error) {
     return sendError(
       res,
