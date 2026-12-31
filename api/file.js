@@ -210,11 +210,17 @@ export default async function handler(req, res) {
 
       const ownerProject =
         projects.find((item) => item.id === loader.projectId) || project;
+      // Old unsplit loaders have no supportAll field. Universal old
+      // loaders support all games, old One/Multi loaders stay restricted.
+      const supportAll = loader.projectId
+        ? Boolean(loader.supportAll)
+        : loader.type === "universal" || !(loader.placeIds || []).length;
       return sendText(
         res,
         200,
         proASource({
           ...loader,
+          supportAll,
           fallbackType:
             ownerProject?.fallbackType || loader.fallbackType || "kick",
           fallbackText:
