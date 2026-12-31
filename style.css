@@ -648,7 +648,8 @@ svg.lucide {
 }
 
 .source-input {
-  min-height: 220px;
+  height: min(58dvh, 560px);
+  min-height: 380px;
   padding-top: 14px;
   padding-bottom: 14px;
   resize: vertical;
