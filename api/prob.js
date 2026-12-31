@@ -1,4 +1,4 @@
-import { listLoaders, listProjects } from "./_store.js";
+import { getLoaderSource, listLoaders, listProjects } from "./_store.js";
 import {
   SITE_URL,
   isBlockedBotRequest,
@@ -77,10 +77,23 @@ export default async function handler(req, res) {
     }
 
     const loaderId = loader.proId || loader.id;
+    let enablePrint = loader.enablePrint !== false;
+    try {
+      const source = await getLoaderSource(loader);
+      if (
+        typeof source === "string" &&
+        source.startsWith("--[[luau-pro-enable-print:false]]")
+      ) {
+        enablePrint = false;
+      }
+    } catch {
+      enablePrint = loader.enablePrint !== false;
+    }
     return sendLines(res, 200, [
       "OK",
       SITE_URL + "/files/v1/" + loaderId + ".lua",
       loaderId,
+      enablePrint ? "1" : "0",
     ]);
   } catch (error) {
     const status = Number(error?.statusCode || 500);
