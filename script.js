@@ -20,6 +20,7 @@ const menuButton = document.getElementById("menuButton");
 const menuOverlay = document.getElementById("menuOverlay");
 const sideMenu = document.getElementById("sideMenu");
 const closeMenuButton = document.getElementById("closeMenuButton");
+const getStartedButton = document.getElementById("getStartedButton");
 const tabViews = {
   home: document.getElementById("homeView"),
   dashboard: document.getElementById("dashboardView"),
@@ -35,7 +36,7 @@ let editingLoaderId = null;
 let customIdLoader = null;
 let savingCustomId = false;
 let cardMenus = [];
-let activeTab = "protect";
+let activeTab = "home";
 
 function refreshIcons() {
   if (window.lucide && typeof window.lucide.createIcons === "function") {
@@ -105,6 +106,22 @@ function setActiveTab(tab) {
   });
 
   refreshIcons();
+}
+
+function setupMagneticButton() {
+  if (!getStartedButton) return;
+
+  getStartedButton.addEventListener("pointermove", (event) => {
+    const rect = getStartedButton.getBoundingClientRect();
+    const x = event.clientX - rect.left - rect.width / 2;
+    const y = event.clientY - rect.top - rect.height / 2;
+    getStartedButton.style.transform =
+      "translate(" + x * 0.25 + "px, " + y * 0.25 + "px)";
+  });
+
+  getStartedButton.addEventListener("pointerleave", () => {
+    getStartedButton.style.transform = "";
+  });
 }
 
 function closeCardMenus(except = null) {
@@ -276,7 +293,7 @@ async function loadLoaders() {
 function openBuildPage() {
   editingLoaderId = null;
   buildTitle.textContent = "Build Loader";
-  buildDescription.textContent = "Isi nama loader sama main.lua, terus publish.";
+  buildDescription.textContent = "Add a loader name and main.lua, then publish.";
   loaderName.value = "";
   mainSource.value = "";
   mainSource.placeholder = "-- main.lua";
@@ -291,10 +308,10 @@ function openEditLoader(loader) {
   editingLoaderId = loader.id;
   buildTitle.textContent = "Edit Loader";
   buildDescription.textContent =
-    "Isi lama nggak ditampilin biar main ori nggak kebuka. Kosongin main.lua kalau cuma ganti nama.";
+    "The current source is hidden so your original main stays private. Leave main.lua empty if you only want to rename it.";
   loaderName.value = loader.name;
   mainSource.value = "";
-  mainSource.placeholder = "Paste main.lua baru di sini";
+  mainSource.placeholder = "Paste the new main.lua here";
   setButtonContent(publishButton, "save", "Save");
   buildPage.hidden = false;
   buildError.textContent = "";
@@ -309,7 +326,7 @@ function closeBuildPage() {
   }
   editingLoaderId = null;
   buildTitle.textContent = "Build Loader";
-  buildDescription.textContent = "Isi nama loader sama main.lua, terus publish.";
+  buildDescription.textContent = "Add a loader name and main.lua, then publish.";
   mainSource.placeholder = "-- main.lua";
   setButtonContent(publishButton, "rocket", "Publish");
   buildPage.hidden = true;
@@ -337,7 +354,7 @@ async function saveCustomIdLoader() {
 
   const customId = customIdInput.value.trim();
   if (!/^[A-Za-z0-9_-]{3,32}$/.test(customId)) {
-    customIdError.textContent = "Custom ID cuma boleh 3-32 huruf, angka, - dan _.";
+    customIdError.textContent = "Custom ID can only use 3-32 letters, numbers, - and _.";
     customIdInput.focus();
     return;
   }
@@ -438,6 +455,10 @@ saveCustomId.addEventListener("click", saveCustomIdLoader);
 menuButton.addEventListener("click", openSideMenu);
 closeMenuButton.addEventListener("click", closeSideMenu);
 menuOverlay.addEventListener("click", closeSideMenu);
+getStartedButton.addEventListener("click", () => {
+  setActiveTab("project");
+  window.scrollTo({ top: 0, behavior: "smooth" });
+});
 sideTabs.forEach((button) => {
   button.addEventListener("click", () => {
     setActiveTab(button.dataset.tab);
@@ -449,6 +470,7 @@ document.addEventListener("keydown", (event) => {
   if (event.key === "Escape") closeSideMenu();
 });
 
-setActiveTab("protect");
+setupMagneticButton();
+setActiveTab("home");
 refreshIcons();
 loadLoaders();
