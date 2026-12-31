@@ -307,6 +307,97 @@ body::before {
   padding: 28px 20px 56px;
 }
 
+.home-hero {
+  min-height: calc(100svh - 118px);
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  padding: 24px 0 48px;
+  text-align: center;
+}
+
+.home-hero h1 {
+  margin: 0;
+  font-size: clamp(52px, 10vw, 104px);
+  font-weight: 850;
+  line-height: 0.95;
+  letter-spacing: -0.06em;
+}
+
+.home-hero p {
+  margin: 22px 0 0;
+  color: rgba(255, 255, 255, 0.68);
+  font-size: clamp(16px, 2.4vw, 20px);
+  line-height: 1.5;
+}
+
+.get-started-button {
+  min-height: 56px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 10px;
+  margin-top: 34px;
+  border: 1px solid rgba(255, 255, 255, 0.24);
+  border-radius: 999px;
+  padding: 0 26px;
+  background: rgba(255, 255, 255, 0.13);
+  color: #fff;
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.22),
+    0 18px 42px rgba(0, 0, 0, 0.32);
+  backdrop-filter: blur(18px) saturate(160%);
+  -webkit-backdrop-filter: blur(18px) saturate(160%);
+  font: inherit;
+  font-size: 17px;
+  font-weight: 800;
+  cursor: pointer;
+  transition: transform 180ms ease, background 160ms ease;
+  will-change: transform;
+}
+
+.get-started-button:hover {
+  background: rgba(255, 255, 255, 0.18);
+}
+
+.protection-card {
+  margin-top: 36px;
+  border-radius: 28px;
+  padding: 28px;
+  display: grid;
+  gap: 12px;
+}
+
+.protection-icon {
+  width: 52px;
+  height: 52px;
+  display: grid;
+  place-items: center;
+  border: 1px solid rgba(255, 255, 255, 0.2);
+  border-radius: 16px;
+  background: rgba(255, 255, 255, 0.08);
+  color: #fff;
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.22);
+}
+
+.protection-icon .lucide {
+  width: 24px;
+  height: 24px;
+}
+
+.protection-card h2 {
+  margin: 0;
+  font-size: 32px;
+  letter-spacing: -0.04em;
+}
+
+.protection-card p {
+  margin: 0;
+  color: rgba(255, 255, 255, 0.66);
+  line-height: 1.6;
+}
+
 .placeholder-view {
   border-radius: 28px;
   padding: 44px 20px;
@@ -711,6 +802,15 @@ a:focus-visible {
 
   .shell {
     padding: 18px 14px 42px;
+  }
+
+  .home-hero {
+    padding: 18px 0 42px;
+  }
+
+  .protection-card {
+    border-radius: 24px;
+    padding: 22px;
   }
 
   .loader-list {
