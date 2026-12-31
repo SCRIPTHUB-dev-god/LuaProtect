@@ -46,8 +46,8 @@
       <button class="side-tab" type="button" data-tab="loader">
         <i data-lucide="rocket"></i><span>Loader</span>
       </button>
-      <button class="side-tab" type="button" data-tab="protect">
-        <i data-lucide="shield"></i><span>Protect</span>
+      <button class="side-tab" type="button" data-tab="docs">
+        <i data-lucide="book-open"></i><span>Docs</span>
       </button>
     </nav>
   </aside>
@@ -66,7 +66,7 @@
       <article class="protection-card glass">
         <span class="protection-icon"><i data-lucide="shield"></i></span>
         <h2>Protection</h2>
-        <p>How protection works will be explained here soon.</p>
+        <p>Open the Docs tab to see how the protection system works.</p>
       </article>
     </section>
 
@@ -80,9 +80,9 @@
       <section class="toolbar glass">
         <label class="search-box">
           <i data-lucide="search"></i>
-          <input id="searchInput" type="search" placeholder="Search loader name or ID" autocomplete="off">
+          <input id="searchInput" type="search" placeholder="Search project name or ID" autocomplete="off">
         </label>
-        <button id="addButton" class="add-button" type="button" aria-label="Build loader">
+        <button id="addButton" class="add-button" type="button" aria-label="Add project">
           <i data-lucide="plus"></i>
         </button>
       </section>
@@ -98,27 +98,111 @@
       <p>Coming soon.</p>
     </section>
 
-    <section id="protectView" class="tab-view placeholder-view glass" hidden>
-      <i data-lucide="shield"></i>
-      <h2>Protect</h2>
-      <p>Coming soon.</p>
+    <section id="docsView" class="tab-view docs-view" hidden>
+      <div class="docs-head glass">
+        <span class="protection-icon"><i data-lucide="book-open"></i></span>
+        <h2>Docs</h2>
+        <p>How the protection system works, using example file names.</p>
+      </div>
+
+      <div class="docs-grid">
+        <article class="docs-card glass">
+          <span class="docs-step">1</span>
+          <h3>Publish a project</h3>
+          <p>Your source is stored privately on the server as <code>example-main.lua</code>. The original source is not sent back to the browser.</p>
+        </article>
+
+        <article class="docs-card glass">
+          <span class="docs-step">2</span>
+          <h3>Run the loadstring</h3>
+          <p>The user runs one loadstring that points to the project file.</p>
+          <code class="docs-code">loadstring(game:HttpGet("https://luau-pro.vercel.app/files/v1/example-id.lua"))()</code>
+        </article>
+
+        <article class="docs-card glass">
+          <span class="docs-step">3</span>
+          <h3>The loader checks the game</h3>
+          <p>Universal projects run in every game. One Game and Multi Game projects check <code>game.PlaceId</code> first. If the game is not supported, the fallback runs instead: Kick, Notif, Print, or Warn. Kick and Notif use the title <code>luau pro fallback</code> with your custom description.</p>
+        </article>
+
+        <article class="docs-card glass">
+          <span class="docs-step">4</span>
+          <h3>The protection file unlocks the main</h3>
+          <p><code>example-protection.lua</code> asks the server for a one-time unlock token. The server sends <code>example-main.lua</code> in encrypted form, then sends a decrypt key that changes every minute.</p>
+        </article>
+
+        <article class="docs-card glass">
+          <span class="docs-step">5</span>
+          <h3>The main runs in the executor</h3>
+          <p><code>example-protection.lua</code> decrypts <code>example-main.lua</code> in memory and runs it. Opening <code>example-id.lua</code> in a browser shows a page, not the raw source.</p>
+        </article>
+
+        <article class="docs-card glass">
+          <span class="docs-step">6</span>
+          <h3>Edit, Custom ID, and Delete</h3>
+          <p>Edit can change the name, type, Place IDs, fallback, or source. Custom ID changes <code>example-id</code> in the loadstring. Delete removes the project and its files.</p>
+        </article>
+      </div>
     </section>
   </main>
 
   <section id="buildPage" class="build-overlay" hidden aria-labelledby="buildTitle">
     <div class="build-sheet glass">
       <div class="build-head">
-        <span class="build-icon"><i data-lucide="hammer"></i></span>
+        <span class="build-icon"><i data-lucide="folder-plus"></i></span>
         <div>
-          <h2 id="buildTitle">Build Loader</h2>
-          <p id="buildDescription">Add a loader name and main.lua, then publish.</p>
+          <h2 id="buildTitle">Create Project</h2>
+          <p id="buildDescription">Add a project name, choose a type, then add main.lua.</p>
         </div>
       </div>
 
       <div class="field">
-        <label for="loaderName"><i data-lucide="tag"></i>Loader name</label>
-        <input id="loaderName" type="text" placeholder="My loader" autocomplete="off">
+        <label for="loaderName"><i data-lucide="tag"></i>Project name</label>
+        <input id="loaderName" type="text" placeholder="My project" autocomplete="off">
       </div>
+
+      <div class="field">
+        <label for="projectType"><i data-lucide="layers"></i>Type</label>
+        <select id="projectType">
+          <option value="universal">Universal</option>
+          <option value="one">One Game</option>
+          <option value="multi">Multi Game</option>
+        </select>
+      </div>
+
+      <section id="oneGameFields" class="project-type-fields" hidden>
+        <div class="field">
+          <label for="onePlaceId"><i data-lucide="map-pin"></i>Place ID</label>
+          <input id="onePlaceId" type="text" inputmode="numeric" placeholder="123456789" autocomplete="off">
+        </div>
+      </section>
+
+      <section id="multiGameFields" class="project-type-fields" hidden>
+        <div class="field">
+          <label><i data-lucide="map-pin"></i>Place IDs</label>
+          <div id="multiPlaceList" class="multi-place-list"></div>
+          <button id="newPlaceButton" class="button ghost new-place-button" type="button">
+            <i data-lucide="plus"></i><span>New Place</span>
+          </button>
+        </div>
+      </section>
+
+      <section id="fallbackFields" class="project-type-fields" hidden>
+        <div class="field">
+          <label for="fallbackType"><i data-lucide="corner-down-right"></i>Fallback</label>
+          <select id="fallbackType">
+            <option value="kick">Kick</option>
+            <option value="notif">Notif</option>
+            <option value="print">Print</option>
+            <option value="warn">Warn</option>
+          </select>
+        </div>
+
+        <div class="field">
+          <label for="fallbackText"><i data-lucide="message-square"></i>Fallback text</label>
+          <input id="fallbackText" type="text" placeholder="This game is not supported." autocomplete="off">
+        </div>
+      </section>
 
       <div class="field">
         <label for="mainSource"><i data-lucide="file-code"></i>main.lua</label>
