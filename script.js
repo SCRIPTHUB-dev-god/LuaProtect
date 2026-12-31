@@ -684,8 +684,8 @@ async function reprotectLoaderItem(project, loader) {
   if (reprotectingLoaderId) return;
   const confirmed = window.confirm(
     'Reprotect loader "' + loader.name + '"?\n\n' +
-    "If main.lua is only a loadstring, it will be replaced with the real script. " +
-    "The loader loadstring stays the same."
+    "If main.lua is only a loadstring, the runtime will use the real script, " +
+    "but Edit will still show the loadstring. The loader loadstring stays the same."
   );
   if (!confirmed) return;
   reprotectingLoaderId = loader.id;
@@ -704,7 +704,7 @@ async function reprotectLoaderItem(project, loader) {
     if (allLoaderPage && !allLoaderPage.hidden) renderAllLoaders();
     setStatus(
       data.sourceChanged
-        ? "Loader reprotected. Loadstring content replaced with main.lua."
+        ? "Loader reprotected. Edit will still show the loadstring."
         : "Loader reprotected."
     );
   } catch (error) {
@@ -886,6 +886,10 @@ async function openEditLoader(project, loader) {
     if (editingLoaderId !== loader.id) return;
     loaderMainSource.value = typeof data.source === "string" ? data.source : "";
     loaderMainSource.placeholder = "-- main.lua";
+    if (data.isLoadstring) {
+      loaderDescription.textContent =
+        "Edit the name, game support, loadstring, and print setting. Runtime uses the reprotected script.";
+    }
     if (enablePrintToggle) enablePrintToggle.checked = data.enablePrint !== false;
     editingLoaderSourceLoaded = true;
   } catch (error) {
