@@ -1,4 +1,4 @@
-import { getLoaderSource, listLoaders, listProjects } from "./_store.js";
+import { getLoaderSource, listProjects } from "./_store.js";
 import {
   SITE_URL,
   isBlockedBotRequest,
@@ -54,16 +54,11 @@ export default async function handler(req, res) {
       return sendLines(res, 404, ["ERR", "project tidak ada"]);
     }
 
-    const allLoaders = await listLoaders();
-    const byId = new Map();
-    for (const loader of [
-      ...(Array.isArray(project.loaders) ? project.loaders : []),
-      ...allLoaders.filter((item) => item.projectId === project.id),
-    ]) {
-      byId.set(loader.proId || loader.id, loader);
-    }
-
-    const loader = selectProjectLoader(project, [...byId.values()], placeId);
+    const loader = selectProjectLoader(
+      project,
+      Array.isArray(project.loaders) ? project.loaders : [],
+      placeId
+    );
     if (!loader) {
       const fallbackType = ["kick", "notif", "print", "warn"].includes(
         project.fallbackType
@@ -78,16 +73,18 @@ export default async function handler(req, res) {
 
     const loaderId = loader.proId || loader.id;
     let enablePrint = loader.enablePrint !== false;
-    try {
-      const source = await getLoaderSource(loader);
-      if (
-        typeof source === "string" &&
-        source.startsWith("--[[luau-pro-enable-print:false]]")
-      ) {
-        enablePrint = false;
+    if (!loader.sourceVersion) {
+      try {
+        const source = await getLoaderSource(loader);
+        if (
+          typeof source === "string" &&
+          source.startsWith("--[[luau-pro-enable-print:false]]")
+        ) {
+          enablePrint = false;
+        }
+      } catch {
+        enablePrint = loader.enablePrint !== false;
       }
-    } catch {
-      enablePrint = loader.enablePrint !== false;
     }
     return sendLines(res, 200, [
       "OK",
