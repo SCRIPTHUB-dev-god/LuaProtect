@@ -84,7 +84,7 @@ const ICON_FALLBACKS = {
   plus: "+",
   copy: "⧉",
   check: "✓",
-  "trash-2": "🗑",
+  "trash-2": "⌫",
   settings: "⚙",
   fingerprint: "◎",
   pencil: "✎",
@@ -103,7 +103,7 @@ const ICON_FALLBACKS = {
   "file-code": "</>",
   "file-code-2": "</>",
   "book-open": "▤",
-  lock: "🔒",
+  lock: "⚿",
   "chevron-down": "⌄",
   save: "✓",
 };
@@ -146,18 +146,14 @@ function refreshIcons() {
     window.lucide.createIcons();
     return;
   }
-
   if (lucideFallbackFailed) {
     applyIconFallbacks();
     return;
   }
-
   if (lucideFallbackLoading) return;
   lucideFallbackLoading = true;
-
   const script = document.createElement("script");
-  script.src =
-    "https://cdn.jsdelivr.net/npm/lucide@latest/dist/umd/lucide.min.js";
+  script.src = "https://cdn.jsdelivr.net/npm/lucide@0.468.0/dist/umd/lucide.min.js";
   script.onload = () => {
     lucideFallbackLoading = false;
     if (window.lucide && typeof window.lucide.createIcons === "function") {
@@ -218,7 +214,7 @@ function saveAdminKey(key) {
   try {
     localStorage.setItem("luau-pro-admin-key", key);
   } catch {
-    // The key still works for this request through the retry header.
+    return;
   }
 }
 
@@ -226,31 +222,26 @@ function clearSavedAdminKey() {
   try {
     localStorage.removeItem("luau-pro-admin-key");
   } catch {
-    // Nothing to clear if storage is blocked.
+    return;
   }
 }
 
-// Write requests need the admin key. The first write asks for it,
-// then the browser keeps it in localStorage for the next writes.
 async function writeFetch(url, options = {}) {
   let adminKey = getSavedAdminKey();
-
   for (let attempt = 0; attempt < 3; attempt += 1) {
     const headers = { ...(options.headers || {}) };
     if (adminKey) headers["x-admin-key"] = adminKey;
-
     const response = await fetch(url, { ...options, headers });
     if (response.status !== 401) return response;
-
     clearSavedAdminKey();
     adminKey = "";
     if (attempt === 2) return response;
-
     const enteredKey = window.prompt("Enter admin key");
     if (!enteredKey) return response;
     adminKey = enteredKey.trim();
     saveAdminKey(adminKey);
   }
+  throw new Error("Request failed.");
 }
 
 function setStatus(message) {
@@ -286,11 +277,9 @@ function closeSideMenu() {
 function setActiveTab(tab) {
   if (!tabViews[tab]) return;
   activeTab = tab;
-
   for (const [name, view] of Object.entries(tabViews)) {
     if (view) setElementHidden(view, name !== tab);
   }
-
   sideTabs.forEach((button) => {
     const isActive = button.dataset.tab === tab;
     button.classList.toggle("active", isActive);
@@ -300,21 +289,17 @@ function setActiveTab(tab) {
       button.removeAttribute("aria-current");
     }
   });
-
   refreshIcons();
 }
 
 function setupMagneticButton() {
   if (!getStartedButton) return;
-
   getStartedButton.addEventListener("pointermove", (event) => {
     const rect = getStartedButton.getBoundingClientRect();
     const x = event.clientX - rect.left - rect.width / 2;
     const y = event.clientY - rect.top - rect.height / 2;
-    getStartedButton.style.transform =
-      "translate(" + x * 0.25 + "px, " + y * 0.25 + "px)";
+    getStartedButton.style.transform = "translate(" + x * 0.25 + "px, " + y * 0.25 + "px)";
   });
-
   getStartedButton.addEventListener("pointerleave", () => {
     getStartedButton.style.transform = "";
   });
@@ -333,14 +318,7 @@ function projectTypeLabel(project) {
 
 function projectMetaLabel(project) {
   const loaderCount = Array.isArray(project.loaders) ? project.loaders.length : 0;
-  return (
-    projectTypeLabel(project) +
-    " - " +
-    (project.keyless === false ? "Key" : "Keyless") +
-    " - " +
-    loaderCount +
-    (loaderCount === 1 ? " loader" : " loaders")
-  );
+  return projectTypeLabel(project) + " - " + (project.keyless === false ? "Key" : "Keyless") + " - " + loaderCount + (loaderCount === 1 ? " loader" : " loaders");
 }
 
 function supportLabel(loader) {
@@ -361,18 +339,14 @@ function updateProjectTypeFields() {
 
 function updateKeylessHint() {
   if (!keylessToggle || !keylessHint) return;
-  keylessHint.textContent = keylessToggle.checked
-    ? "Uses the automatic key that changes every minute."
-    : "Key system is coming soon. For now this project still uses the automatic key.";
+  keylessHint.textContent = keylessToggle.checked ? "Uses the automatic key that changes every minute." : "Key system is coming soon. For now this project still uses the automatic key.";
 }
 
 function createMultiPlaceRow(value = "") {
   const row = document.createElement("div");
   row.className = "multi-place-row";
-
   const wrap = document.createElement("label");
   wrap.className = "place-input-wrap";
-
   const input = document.createElement("input");
   input.className = "multi-place-input";
   input.type = "text";
@@ -380,7 +354,6 @@ function createMultiPlaceRow(value = "") {
   input.placeholder = "Place ID";
   input.autocomplete = "off";
   input.value = value;
-
   const clearButton = document.createElement("button");
   clearButton.className = "clear-place-button";
   clearButton.type = "button";
@@ -392,7 +365,6 @@ function createMultiPlaceRow(value = "") {
     input.value = "";
     input.focus();
   });
-
   const removeButton = document.createElement("button");
   removeButton.className = "remove-place-button";
   removeButton.type = "button";
@@ -403,7 +375,6 @@ function createMultiPlaceRow(value = "") {
   removeButton.addEventListener("click", () => {
     row.remove();
   });
-
   wrap.append(input, clearButton);
   row.append(wrap, removeButton);
   multiPlaceList.append(row);
@@ -431,10 +402,7 @@ function resetProjectSettings() {
 
 function fillProjectSettings(project) {
   projectType.value = project.type || "universal";
-  onePlaceId.value =
-    project.type === "one" && Array.isArray(project.placeIds)
-      ? project.placeIds[0] || ""
-      : "";
+  onePlaceId.value = project.type === "one" && Array.isArray(project.placeIds) ? project.placeIds[0] || "" : "";
   setMultiPlaceValues(project.type === "multi" ? project.placeIds || [] : []);
   fallbackType.value = project.fallbackType || "kick";
   fallbackText.value = project.fallbackText || "";
@@ -447,7 +415,6 @@ function collectProjectSettings() {
   const originalType = projectType.value;
   let type = originalType;
   let placeIds = [];
-
   if (type === "one") {
     const placeId = onePlaceId.value.trim();
     if (!/^\d+$/.test(placeId)) {
@@ -455,11 +422,8 @@ function collectProjectSettings() {
     }
     placeIds = [placeId];
   }
-
   if (type === "multi") {
-    const values = [...multiPlaceList.querySelectorAll(".multi-place-input")].map(
-      (input) => input.value.trim()
-    );
+    const values = [...multiPlaceList.querySelectorAll(".multi-place-input")].map((input) => input.value.trim());
     placeIds = [...new Set(values.filter(Boolean))];
     for (const placeId of placeIds) {
       if (!/^\d+$/.test(placeId)) {
@@ -468,7 +432,6 @@ function collectProjectSettings() {
     }
     if (placeIds.length === 0) type = "universal";
   }
-
   return {
     settings: {
       type,
@@ -503,7 +466,6 @@ function renderGameSupportOptions() {
   if (!gameSupportPanel) return;
   gameSupportPanel.replaceChildren();
   if (!project) return;
-
   function addOption(label, checked, disabled, onChange) {
     const option = document.createElement("label");
     option.className = "support-option";
@@ -517,28 +479,23 @@ function renderGameSupportOptions() {
     option.append(checkbox, text);
     gameSupportPanel.append(option);
   }
-
-  if (project.type === "universal") {
+  const projectPlaceIds = (project.placeIds || []).map(String);
+  if (project.type === "universal" || projectPlaceIds.length === 0) {
     addOption("All games", true, true, () => {});
     updateGameSupportSummary();
     return;
   }
-
-  const projectPlaceIds = (project.placeIds || []).map(String);
   addOption("All games", gameSupport.supportAll, false, (checked) => {
     gameSupport.supportAll = checked;
     gameSupport.selected = checked ? new Set(projectPlaceIds) : new Set();
     renderGameSupportOptions();
   });
-
   for (const placeId of projectPlaceIds) {
     const checked = gameSupport.supportAll || gameSupport.selected.has(placeId);
     addOption("Place ID " + placeId, checked, false, (isChecked) => {
       if (gameSupport.supportAll && !isChecked) {
         gameSupport.supportAll = false;
-        gameSupport.selected = new Set(
-          projectPlaceIds.filter((id) => id !== placeId)
-        );
+        gameSupport.selected = new Set(projectPlaceIds.filter((id) => id !== placeId));
       } else if (isChecked) {
         gameSupport.selected.add(placeId);
         if (gameSupport.selected.size === projectPlaceIds.length) {
@@ -551,16 +508,15 @@ function renderGameSupportOptions() {
       renderGameSupportOptions();
     });
   }
-
   updateGameSupportSummary();
 }
 
 function setupGameSupport(project, loader = null) {
   const projectPlaceIds = (project.placeIds || []).map(String);
-  if (project.type === "universal") {
+  if (project.type === "universal" || projectPlaceIds.length === 0) {
     gameSupport = { project, supportAll: true, selected: new Set() };
   } else if (loader) {
-    const selected = new Set((loader.placeIds || []).map(String));
+    const selected = new Set((loader.placeIds || []).map(String).filter((placeId) => projectPlaceIds.includes(placeId)));
     gameSupport = {
       project,
       supportAll: Boolean(loader.supportAll) || selected.size === projectPlaceIds.length,
@@ -581,9 +537,11 @@ function collectGameSupport() {
   if (!project || project.type === "universal") {
     return { supportAll: true, placeIds: [] };
   }
-  const placeIds = gameSupport.supportAll
-    ? [...(project.placeIds || [])].map(String)
-    : [...gameSupport.selected];
+  const projectPlaceIds = (project.placeIds || []).map(String);
+  if (projectPlaceIds.length === 0) {
+    return { supportAll: true, placeIds: [] };
+  }
+  const placeIds = gameSupport.supportAll ? projectPlaceIds : [...gameSupport.selected].filter((placeId) => projectPlaceIds.includes(placeId));
   if (placeIds.length === 0) {
     throw new Error("Select at least one supported game.");
   }
@@ -617,12 +575,10 @@ function createGearMenu(items) {
   const gearIcon = document.createElement("i");
   gearIcon.setAttribute("data-lucide", "settings");
   gearButton.append(gearIcon);
-
   const cardMenu = document.createElement("div");
   cardMenu.className = "card-menu";
   hideElement(cardMenu);
   cardMenus.push(cardMenu);
-
   for (const item of items) {
     const button = document.createElement("button");
     button.className = "menu-item";
@@ -635,7 +591,6 @@ function createGearMenu(items) {
     });
     cardMenu.append(button);
   }
-
   gearButton.addEventListener("click", (event) => {
     event.stopPropagation();
     const willOpen = cardMenu.hidden;
@@ -643,45 +598,33 @@ function createGearMenu(items) {
     setElementHidden(cardMenu, !willOpen);
     refreshIcons();
   });
-
   return { gearButton, cardMenu };
 }
 
 function createCopyDeleteActions(output, onDelete) {
   const actions = document.createElement("div");
   actions.className = "card-actions";
-
   const copyButton = document.createElement("button");
   copyButton.className = "button copy-button";
   copyButton.type = "button";
   setButtonContent(copyButton, "copy", "Copy");
   copyButton.addEventListener("click", () => copyLoadstring(output, copyButton));
-
   const deleteButton = document.createElement("button");
   deleteButton.className = "button delete-button";
   deleteButton.type = "button";
   deleteButton.setAttribute("aria-label", "Delete");
   setIconOnly(deleteButton, "trash-2");
   deleteButton.addEventListener("click", () => onDelete(copyButton, deleteButton));
-
   actions.append(copyButton, deleteButton);
   return actions;
 }
 
 function renderProjects() {
   if (!searchInput || !loaderList || !emptyState) return;
-
   const query = searchInput.value.trim().toLowerCase();
   const visible = projects.filter((project) => {
-    return (
-      project.name.toLowerCase().includes(query) ||
-      project.id.toLowerCase().includes(query) ||
-      String(project.type || "universal").includes(query) ||
-      (Array.isArray(project.placeIds) &&
-        project.placeIds.some((placeId) => String(placeId).includes(query)))
-    );
+    return project.name.toLowerCase().includes(query) || project.id.toLowerCase().includes(query) || String(project.type || "universal").includes(query) || (Array.isArray(project.placeIds) && project.placeIds.some((placeId) => String(placeId).includes(query)));
   });
-
   loaderList.replaceChildren();
   cardMenus = cardMenus.filter((menu) => allLoaderList && allLoaderList.contains(menu));
   setElementHidden(emptyState, visible.length !== 0);
@@ -691,11 +634,9 @@ function renderProjects() {
   const emptyText = document.createElement("span");
   emptyText.textContent = projects.length ? "No project found." : "No project yet.";
   emptyState.append(emptyIcon, emptyText);
-
   for (const project of visible) {
     const card = document.createElement("article");
     card.className = "loader-card";
-
     const cardHead = document.createElement("div");
     cardHead.className = "card-head";
     const title = document.createElement("h3");
@@ -713,35 +654,26 @@ function renderProjects() {
       },
     ]);
     cardHead.append(title, gearButton);
-
     const id = document.createElement("p");
     id.className = "loader-id";
     id.textContent = project.id;
-
     const meta = document.createElement("p");
     meta.className = "loader-meta";
     meta.textContent = projectMetaLabel(project);
-
     const output = document.createElement("textarea");
     output.className = "loadstring";
     output.readOnly = true;
     output.value = loadstringFor(project);
-
     const actions = createCopyDeleteActions(output, async (copyButton, deleteButton) => {
-      const confirmed = window.confirm(
-        'Delete project "' + project.name + '"?\nEvery loader inside this project will be deleted too.'
-      );
+      const confirmed = window.confirm('Delete project "' + project.name + '"?\nEvery loader inside this project will be deleted too.');
       if (!confirmed) return;
       copyButton.disabled = true;
       deleteButton.disabled = true;
       setStatus("");
       try {
-        const response = await writeFetch(
-          "/api/projects?id=" + encodeURIComponent(project.id),
-          { method: "DELETE" }
-        );
+        const response = await writeFetch("/api/projects?id=" + encodeURIComponent(project.id), { method: "DELETE" });
         await readJson(response);
-        if (allLoaderProjectId === project.id) closeAllLoader();
+        if (allLoaderProjectId === project.id) closeAllLoaderPage();
         await loadProjects();
         setStatus("Project and its loaders deleted.");
       } catch (error) {
@@ -750,48 +682,39 @@ function renderProjects() {
         setStatus(error.message);
       }
     });
-
     const projectButtons = document.createElement("div");
     projectButtons.className = "project-card-buttons";
-
     const createLoaderButton = document.createElement("button");
     createLoaderButton.className = "button primary";
     createLoaderButton.type = "button";
     setButtonContent(createLoaderButton, "plus", "Create Loader");
     createLoaderButton.addEventListener("click", () => openCreateLoader(project));
-
     const loaderCount = Array.isArray(project.loaders) ? project.loaders.length : 0;
     const seeAllButton = document.createElement("button");
     seeAllButton.className = "button ghost";
     seeAllButton.type = "button";
     setButtonContent(seeAllButton, "layers", "See All Loader (" + loaderCount + ")");
     seeAllButton.addEventListener("click", () => openAllLoader(project));
-
     projectButtons.append(createLoaderButton, seeAllButton);
     card.append(cardHead, cardMenu, id, meta, output, actions, projectButtons);
     loaderList.append(card);
   }
-
   refreshIcons();
 }
 
 function renderAllLoaders() {
   if (!allLoaderList || !allLoaderEmpty || !allLoaderSubtitle) return;
-
   const project = projectById(allLoaderProjectId);
   allLoaderList.replaceChildren();
   cardMenus = cardMenus.filter((menu) => loaderList && loaderList.contains(menu));
-
   if (!project) {
     allLoaderSubtitle.textContent = "Project not found.";
     showElement(allLoaderEmpty);
     allLoaderEmpty.textContent = "Project not found.";
     return;
   }
-
   const loaders = Array.isArray(project.loaders) ? project.loaders : [];
-  allLoaderSubtitle.textContent =
-    project.name + " - " + loaders.length + (loaders.length === 1 ? " loader" : " loaders");
+  allLoaderSubtitle.textContent = project.name + " - " + loaders.length + (loaders.length === 1 ? " loader" : " loaders");
   setElementHidden(allLoaderEmpty, loaders.length !== 0);
   allLoaderEmpty.replaceChildren();
   const emptyIcon = document.createElement("i");
@@ -799,11 +722,9 @@ function renderAllLoaders() {
   const emptyText = document.createElement("span");
   emptyText.textContent = "No loader yet.";
   allLoaderEmpty.append(emptyIcon, emptyText);
-
   for (const loader of loaders) {
     const item = document.createElement("article");
     item.className = "all-loader-item";
-
     const cardHead = document.createElement("div");
     cardHead.className = "card-head";
     const title = document.createElement("h3");
@@ -821,30 +742,23 @@ function renderAllLoaders() {
       },
     ]);
     cardHead.append(title, gearButton);
-
     const id = document.createElement("p");
     id.className = "loader-id";
     id.textContent = loader.id;
-
     const meta = document.createElement("p");
     meta.className = "loader-meta";
     meta.textContent = supportLabel(loader);
-
     const output = document.createElement("textarea");
     output.className = "loadstring";
     output.readOnly = true;
     output.value = loadstringFor(loader);
-
     const actions = createCopyDeleteActions(output, async (copyButton, deleteButton) => {
       const confirmed = window.confirm('Delete loader "' + loader.name + '"?');
       if (!confirmed) return;
       copyButton.disabled = true;
       deleteButton.disabled = true;
       try {
-        const response = await writeFetch(
-          "/api/loaders?id=" + encodeURIComponent(loader.id),
-          { method: "DELETE" }
-        );
+        const response = await writeFetch("/api/loaders?id=" + encodeURIComponent(loader.id), { method: "DELETE" });
         await readJson(response);
         await loadProjects();
         renderAllLoaders();
@@ -855,11 +769,9 @@ function renderAllLoaders() {
         setStatus(error.message);
       }
     });
-
     item.append(cardHead, cardMenu, id, meta, output, actions);
     allLoaderList.append(item);
   }
-
   refreshIcons();
 }
 
@@ -918,8 +830,7 @@ function openCreateLoader(project) {
   loaderProjectId = project.id;
   editingLoaderId = null;
   loaderTitle.textContent = "Create Loader";
-  loaderDescription.textContent =
-    "Loader for " + project.name + ". Choose game support, then add main.lua.";
+  loaderDescription.textContent = "Loader for " + project.name + ". Choose game support, then add main.lua.";
   loaderName.value = "";
   loaderMainSource.value = "";
   loaderMainSource.placeholder = "-- main.lua";
@@ -935,8 +846,7 @@ function openEditLoader(project, loader) {
   loaderProjectId = project.id;
   editingLoaderId = loader.id;
   loaderTitle.textContent = "Edit Loader";
-  loaderDescription.textContent =
-    "The current source is hidden so your original main stays private. Leave main.lua empty if you only want to change the name or game support.";
+  loaderDescription.textContent = "The current source is hidden so your original main stays private. Leave main.lua empty if you only want to change the name or game support.";
   loaderName.value = loader.name;
   loaderMainSource.value = "";
   loaderMainSource.placeholder = "Paste the new main.lua here";
@@ -963,17 +873,14 @@ function openAllLoader(project) {
   refreshIcons();
 }
 
-function closeAllLoader() {
+function closeAllLoaderPage() {
   hideElement(allLoaderPage);
   allLoaderProjectId = null;
 }
 
 function openCustomId(kind, item, project = null) {
   customIdTarget = { kind, item, project };
-  customIdDescription.textContent =
-    kind === "project"
-      ? "This project ID appears in the project loadstring."
-      : "This loader ID appears in the loader loadstring.";
+  customIdDescription.textContent = kind === "project" ? "This project ID appears in the project loadstring." : "This loader ID appears in the loader loadstring.";
   customIdInput.value = item.id;
   customIdError.textContent = "";
   showElement(customIdPage);
@@ -990,29 +897,23 @@ function closeCustomId() {
 
 async function saveCustomIdItem() {
   if (!customIdTarget || savingCustomId) return;
-
   const customId = customIdInput.value.trim();
   if (!/^[A-Za-z0-9_-]{3,32}$/.test(customId)) {
     customIdError.textContent = "Custom ID can only use 3-32 letters, numbers, - and _.";
     customIdInput.focus();
     return;
   }
-
   savingCustomId = true;
   saveCustomId.disabled = true;
   saveCustomId.textContent = "Saving...";
   customIdError.textContent = "";
-
   try {
     const endpoint = customIdTarget.kind === "project" ? "/api/projects" : "/api/loaders";
-    const response = await writeFetch(
-      endpoint + "?id=" + encodeURIComponent(customIdTarget.item.id),
-      {
-        method: "PATCH",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ customId }),
-      }
-    );
+    const response = await writeFetch(endpoint + "?id=" + encodeURIComponent(customIdTarget.item.id), {
+      method: "PATCH",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ customId }),
+    });
     await readJson(response);
     const wasProject = customIdTarget.kind === "project";
     if (wasProject && allLoaderProjectId === customIdTarget.item.id) {
@@ -1033,14 +934,12 @@ async function saveCustomIdItem() {
 
 async function publishProject() {
   if (publishingProject) return;
-
   const name = projectName.value.trim();
   if (!name) {
     buildError.textContent = "Project name is required.";
     projectName.focus();
     return;
   }
-
   let collected;
   try {
     collected = collectProjectSettings();
@@ -1048,37 +947,24 @@ async function publishProject() {
     buildError.textContent = error.message;
     return;
   }
-
   publishingProject = true;
   publishButton.disabled = true;
   publishButton.textContent = editingProjectId ? "Saving..." : "Creating...";
   buildError.textContent = "";
-
   try {
     const wasEditing = Boolean(editingProjectId);
-    const response = await writeFetch(
-      wasEditing
-        ? "/api/projects?id=" + encodeURIComponent(editingProjectId)
-        : "/api/projects",
-      {
-        method: wasEditing ? "PATCH" : "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ name, ...collected.settings }),
-      }
-    );
+    const response = await writeFetch(wasEditing ? "/api/projects?id=" + encodeURIComponent(editingProjectId) : "/api/projects", {
+      method: wasEditing ? "PATCH" : "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ name, ...collected.settings }),
+    });
     await readJson(response);
     searchInput.value = "";
     projectName.value = "";
     closeProjectPage();
     await loadProjects();
     if (allLoaderPage && !allLoaderPage.hidden) renderAllLoaders();
-    setStatus(
-      collected.convertedToUniversal
-        ? "Multi Game had no Place ID, so the project was saved as Universal."
-        : wasEditing
-          ? "Project updated."
-          : "Project created."
-    );
+    setStatus(collected.convertedToUniversal ? "Multi Game had no Place ID, so the project was saved as Universal." : wasEditing ? "Project updated." : "Project created.");
   } catch (error) {
     buildError.textContent = error.message;
   } finally {
@@ -1094,7 +980,6 @@ async function publishProject() {
 
 async function saveLoaderItem() {
   if (savingLoader || !loaderProjectId) return;
-
   const name = loaderName.value.trim();
   const source = loaderMainSource.value;
   if (!name) {
@@ -1107,7 +992,6 @@ async function saveLoaderItem() {
     loaderMainSource.focus();
     return;
   }
-
   let support;
   try {
     support = collectGameSupport();
@@ -1116,29 +1000,22 @@ async function saveLoaderItem() {
     showElement(gameSupportPanel);
     return;
   }
-
   savingLoader = true;
   saveLoader.disabled = true;
   saveLoader.textContent = editingLoaderId ? "Saving..." : "Creating...";
   loaderError.textContent = "";
-
   try {
     const wasEditing = Boolean(editingLoaderId);
-    const response = await writeFetch(
-      wasEditing
-        ? "/api/loaders?id=" + encodeURIComponent(editingLoaderId)
-        : "/api/loaders",
-      {
-        method: wasEditing ? "PATCH" : "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          projectId: loaderProjectId,
-          name,
-          source,
-          ...support,
-        }),
-      }
-    );
+    const response = await writeFetch(wasEditing ? "/api/loaders?id=" + encodeURIComponent(editingLoaderId) : "/api/loaders", {
+      method: wasEditing ? "PATCH" : "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        projectId: loaderProjectId,
+        name,
+        source,
+        ...support,
+      }),
+    });
     await readJson(response);
     closeLoaderPage();
     await loadProjects();
@@ -1178,8 +1055,8 @@ on(gameSupportButton, "click", (event) => {
   refreshIcons();
 });
 on(supportDropdown, "click", (event) => event.stopPropagation());
-on(closeAllLoader, "click", closeAllLoader);
-on(closeAllLoaderTop, "click", closeAllLoader);
+on(closeAllLoader, "click", closeAllLoaderPage);
+on(closeAllLoaderTop, "click", closeAllLoaderPage);
 on(cancelCustomId, "click", closeCustomId);
 on(saveCustomId, "click", saveCustomIdItem);
 on(menuButton, "click", openSideMenu);
@@ -1205,6 +1082,7 @@ document.addEventListener("click", () => {
 document.addEventListener("keydown", (event) => {
   if (event.key === "Escape") closeSideMenu();
 });
+window.addEventListener("load", refreshIcons);
 
 [menuButton, getStartedButton, addButton].forEach((button) => {
   if (button) button.disabled = false;
