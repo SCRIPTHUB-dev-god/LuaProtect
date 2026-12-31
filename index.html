@@ -53,31 +53,30 @@
   </aside>
 
   <main class="shell">
-    <section id="homeView" class="tab-view placeholder-view glass" hidden>
-      <i data-lucide="house"></i>
-      <h2>Home</h2>
-      <p>Nanti dulu.</p>
+    <section id="homeView" class="tab-view home-view">
+      <div class="home-hero">
+        <h1>Welcome to<br>luau-pro</h1>
+        <p>Build, protect, and publish your Luau loaders.</p>
+        <button id="getStartedButton" class="get-started-button" type="button">
+          <span>Get Started</span>
+          <i data-lucide="arrow-right"></i>
+        </button>
+      </div>
+
+      <article class="protection-card glass">
+        <span class="protection-icon"><i data-lucide="shield"></i></span>
+        <h2>Protection</h2>
+        <p>How protection works will be explained here soon.</p>
+      </article>
     </section>
 
     <section id="dashboardView" class="tab-view placeholder-view glass" hidden>
       <i data-lucide="layout-dashboard"></i>
       <h2>Dashboard</h2>
-      <p>Nanti dulu.</p>
+      <p>Coming soon.</p>
     </section>
 
-    <section id="projectView" class="tab-view placeholder-view glass" hidden>
-      <i data-lucide="folder"></i>
-      <h2>Project</h2>
-      <p>Nanti dulu.</p>
-    </section>
-
-    <section id="loaderView" class="tab-view placeholder-view glass" hidden>
-      <i data-lucide="rocket"></i>
-      <h2>Loader</h2>
-      <p>Nanti dulu.</p>
-    </section>
-
-    <section id="protectView" class="tab-view">
+    <section id="projectView" class="tab-view" hidden>
       <section class="toolbar glass">
         <label class="search-box">
           <i data-lucide="search"></i>
@@ -92,6 +91,18 @@
       <section id="emptyState" class="empty glass" hidden></section>
       <section id="loaderList" class="loader-list"></section>
     </section>
+
+    <section id="loaderView" class="tab-view placeholder-view glass" hidden>
+      <i data-lucide="rocket"></i>
+      <h2>Loader</h2>
+      <p>Coming soon.</p>
+    </section>
+
+    <section id="protectView" class="tab-view placeholder-view glass" hidden>
+      <i data-lucide="shield"></i>
+      <h2>Protect</h2>
+      <p>Coming soon.</p>
+    </section>
   </main>
 
   <section id="buildPage" class="build-overlay" hidden aria-labelledby="buildTitle">
@@ -100,7 +111,7 @@
         <span class="build-icon"><i data-lucide="hammer"></i></span>
         <div>
           <h2 id="buildTitle">Build Loader</h2>
-          <p id="buildDescription">Isi nama loader sama main.lua, terus publish.</p>
+          <p id="buildDescription">Add a loader name and main.lua, then publish.</p>
         </div>
       </div>
 
@@ -133,14 +144,14 @@
         <span class="build-icon"><i data-lucide="fingerprint"></i></span>
         <div>
           <h2 id="customIdTitle">Custom ID</h2>
-          <p>ID ini yang muncul di loadstring.</p>
+          <p>This ID appears in the loadstring.</p>
         </div>
       </div>
 
       <div class="field">
         <label for="customIdInput"><i data-lucide="at-sign"></i>Custom ID</label>
         <input id="customIdInput" type="text" placeholder="darxz-main" autocomplete="off">
-        <small class="field-hint">3-32 karakter, huruf, angka, - dan _ aja.</small>
+        <small class="field-hint">3-32 characters. Letters, numbers, - and _ only.</small>
       </div>
 
       <p id="customIdError" class="build-error"></p>
