@@ -16,6 +16,18 @@ const customIdInput = document.getElementById("customIdInput");
 const customIdError = document.getElementById("customIdError");
 const cancelCustomId = document.getElementById("cancelCustomId");
 const saveCustomId = document.getElementById("saveCustomId");
+const menuButton = document.getElementById("menuButton");
+const menuOverlay = document.getElementById("menuOverlay");
+const sideMenu = document.getElementById("sideMenu");
+const closeMenuButton = document.getElementById("closeMenuButton");
+const tabViews = {
+  home: document.getElementById("homeView"),
+  dashboard: document.getElementById("dashboardView"),
+  project: document.getElementById("projectView"),
+  loader: document.getElementById("loaderView"),
+  protect: document.getElementById("protectView"),
+};
+const sideTabs = document.querySelectorAll(".side-tab");
 
 let loaders = [];
 let publishing = false;
@@ -23,6 +35,7 @@ let editingLoaderId = null;
 let customIdLoader = null;
 let savingCustomId = false;
 let cardMenus = [];
+let activeTab = "protect";
 
 function refreshIcons() {
   if (window.lucide && typeof window.lucide.createIcons === "function") {
@@ -55,6 +68,43 @@ async function readJson(response) {
 
 function setStatus(message) {
   statusText.textContent = message || "";
+}
+
+function openSideMenu() {
+  menuOverlay.hidden = false;
+  sideMenu.inert = false;
+  sideMenu.classList.add("open");
+  sideMenu.setAttribute("aria-hidden", "false");
+  menuButton.setAttribute("aria-expanded", "true");
+}
+
+function closeSideMenu() {
+  sideMenu.classList.remove("open");
+  sideMenu.inert = true;
+  sideMenu.setAttribute("aria-hidden", "true");
+  menuButton.setAttribute("aria-expanded", "false");
+  menuOverlay.hidden = true;
+}
+
+function setActiveTab(tab) {
+  if (!tabViews[tab]) return;
+  activeTab = tab;
+
+  for (const [name, view] of Object.entries(tabViews)) {
+    view.hidden = name !== tab;
+  }
+
+  sideTabs.forEach((button) => {
+    const isActive = button.dataset.tab === tab;
+    button.classList.toggle("active", isActive);
+    if (isActive) {
+      button.setAttribute("aria-current", "page");
+    } else {
+      button.removeAttribute("aria-current");
+    }
+  });
+
+  refreshIcons();
 }
 
 function closeCardMenus(except = null) {
@@ -385,7 +435,20 @@ cancelBuild.addEventListener("click", closeBuildPage);
 publishButton.addEventListener("click", publishLoader);
 cancelCustomId.addEventListener("click", closeCustomId);
 saveCustomId.addEventListener("click", saveCustomIdLoader);
+menuButton.addEventListener("click", openSideMenu);
+closeMenuButton.addEventListener("click", closeSideMenu);
+menuOverlay.addEventListener("click", closeSideMenu);
+sideTabs.forEach((button) => {
+  button.addEventListener("click", () => {
+    setActiveTab(button.dataset.tab);
+    closeSideMenu();
+  });
+});
 document.addEventListener("click", () => closeCardMenus());
+document.addEventListener("keydown", (event) => {
+  if (event.key === "Escape") closeSideMenu();
+});
 
+setActiveTab("protect");
 refreshIcons();
 loadLoaders();
