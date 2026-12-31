@@ -1,10 +1,24 @@
-// Storage for projects and loaders in Vercel Blob.
-// projects/{projectId}/meta.json
-// loaders/{loaderId}/meta.json + main-{mainId}.lua
-// Old records without projectId are read as a project with one loader,
-// then split into the new structure on the first change.
+// Database save system for luau-pro.
+//
+// Data lama tetap dibaca dari:
+//   projects/{projectId}/meta.json
+//   loaders/{proId}/meta.json
+//   loaders/{proId}/main-{mainId}.lua
+//
+// Save baru tidak menimpa isi lama di path yang sama. Setiap save menulis
+// versi baru yang tidak berubah lagi:
+//   database/projects/{projectId}/versions/{version}.json
+//   database/loaders/{proId}/versions/{version}.json
+//
+// Manggil isi selalu mengambil versi paling baru. meta.json cuma index,
+// jadi kalau meta masih kebaca versi lama, isi loader tetap versi terbaru.
+import { createHash } from "node:crypto";
 import { del, get, list, put } from "@vercel/blob";
 import { inviteId } from "./_shared.js";
+
+const PROJECT_TYPES = ["universal", "one", "multi"];
+const FALLBACK_TYPES = ["kick", "notif", "print", "warn"];
+const ENABLE_PRINT_OFF_MARKER = "--[[luau-pro-enable-print:false]]";
 
 function blobAccess() {
   return process.env.BLOB_ACCESS === "public" ? "public" : "private";
@@ -20,7 +34,7 @@ function assertStorage() {
   }
 }
 
-function makeError(message, statusCode = 400) {
+function fail(statusCode, message) {
   const error = new Error(message);
   error.statusCode = statusCode;
   return error;
@@ -28,8 +42,7 @@ function makeError(message, statusCode = 400) {
 
 async function streamToText(stream) {
   if (typeof stream === "string") return stream;
-
-  if (typeof stream.getReader === "function") {
+  if (stream && typeof stream.getReader === "function") {
     const reader = stream.getReader();
     const decoder = new TextDecoder();
     let text = "";
@@ -40,7 +53,6 @@ async function streamToText(stream) {
     }
     return text + decoder.decode();
   }
-
   const chunks = [];
   for await (const chunk of stream) {
     chunks.push(Buffer.isBuffer(chunk) ? chunk : Buffer.from(String(chunk)));
@@ -49,6 +61,7 @@ async function streamToText(stream) {
 }
 
 async function readText(pathname) {
+  if (!pathname) return null;
   const result = await get(pathname, {
     access: blobAccess(),
     useCache: false,
@@ -60,29 +73,21 @@ async function readText(pathname) {
 async function listAll(prefix) {
   const blobs = [];
   let cursor;
-
   do {
     const page = await list({ prefix, limit: 1000, cursor });
     blobs.push(...page.blobs);
     cursor = page.hasMore ? page.cursor : undefined;
   } while (cursor);
-
   return blobs;
 }
 
-async function writeText(pathname, text, allowOverwrite = true) {
+async function writeText(pathname, text, allowOverwrite) {
   await put(pathname, text, {
     access: blobAccess(),
     allowOverwrite,
-    contentType: "text/plain; charset=utf-8",
-  });
-}
-
-async function writeJson(pathname, data, allowOverwrite = true) {
-  await put(pathname, JSON.stringify(data, null, 2), {
-    access: blobAccess(),
-    allowOverwrite,
-    contentType: "application/json; charset=utf-8",
+    contentType: pathname.endsWith(".json")
+      ? "application/json; charset=utf-8"
+      : "text/plain; charset=utf-8",
   });
 }
 
@@ -90,6 +95,54 @@ async function deleteFolder(prefix) {
   const blobs = await listAll(prefix);
   const pathnames = blobs.map((blob) => blob.pathname);
   if (pathnames.length) await del(pathnames);
+}
+
+function newVersionId() {
+  const stamp = new Date().toISOString().replace(/\D/g, "").slice(0, 17);
+  return stamp + "-" + inviteId(10);
+}
+
+function sourceHash(source) {
+  return createHash("sha256").update(String(source), "utf8").digest("hex");
+}
+
+export function normalizeProjectSettings(input = {}, existing = {}) {
+  let type = input.type ?? existing.type ?? "universal";
+  if (!PROJECT_TYPES.includes(type)) {
+    throw fail(400, "Project type is not valid.");
+  }
+
+  let rawPlaceIds = input.placeIds ?? existing.placeIds ?? [];
+  if (input.placeId !== undefined) rawPlaceIds = [input.placeId];
+  if (!Array.isArray(rawPlaceIds)) rawPlaceIds = [rawPlaceIds];
+
+  const placeIds = [
+    ...new Set(
+      rawPlaceIds.map((value) => String(value ?? "").trim()).filter(Boolean)
+    ),
+  ];
+  for (const placeId of placeIds) {
+    if (!/^\d+$/.test(placeId)) {
+      throw fail(400, "Place ID can only use numbers.");
+    }
+  }
+
+  if (type === "multi" && placeIds.length === 0) type = "universal";
+  if (type === "universal") placeIds.length = 0;
+  if (type === "one" && placeIds.length !== 1) {
+    throw fail(400, "Place ID is required for One Game.");
+  }
+
+  const fallbackType = input.fallbackType ?? existing.fallbackType ?? "kick";
+  if (!FALLBACK_TYPES.includes(fallbackType)) {
+    throw fail(400, "Fallback type is not valid.");
+  }
+  const fallbackText =
+    String(input.fallbackText ?? existing.fallbackText ?? "")
+      .trim()
+      .slice(0, 500) || "This game is not supported.";
+
+  return { type, placeIds, fallbackType, fallbackText };
 }
 
 function normalizeProjectMeta(meta, pathname) {
@@ -103,11 +156,16 @@ function normalizeProjectMeta(meta, pathname) {
     fallbackType: meta.fallbackType || "kick",
     fallbackText: meta.fallbackText || "",
     keyless: meta.keyless !== false,
+    createdAt: meta.createdAt || null,
+    updatedAt: meta.updatedAt || meta.createdAt || null,
   };
 }
 
 function normalizeLoaderMeta(meta, pathname) {
-  const folderId = pathname.split("/")[1] || meta.id;
+  const folderId = pathname.split("/")[1] || meta.proId || meta.id;
+  const placeIds = Array.isArray(meta.placeIds)
+    ? meta.placeIds.map(String)
+    : [];
   return {
     ...meta,
     id: meta.proId || meta.id || folderId,
@@ -116,514 +174,663 @@ function normalizeLoaderMeta(meta, pathname) {
     projectId: meta.projectId || null,
     name: meta.name || "Untitled loader",
     type: meta.type || "universal",
-    placeIds: Array.isArray(meta.placeIds) ? meta.placeIds.map(String) : [],
+    supportAll:
+      meta.supportAll === undefined ? placeIds.length === 0 : Boolean(meta.supportAll),
+    placeIds,
     fallbackType: meta.fallbackType || "kick",
     fallbackText: meta.fallbackText || "",
-    supportAll: Boolean(meta.supportAll),
+    enablePrint: meta.enablePrint !== false,
     sourcePath: meta.sourcePath || "loaders/" + folderId + "/main.lua",
+    createdAt: meta.createdAt || null,
+    updatedAt: meta.updatedAt || meta.createdAt || null,
   };
-}
-
-const PROJECT_TYPES = ["universal", "one", "multi"];
-const FALLBACK_TYPES = ["kick", "notif", "print", "warn"];
-
-export function normalizeProjectSettings(input = {}, existing = {}) {
-  let type = input.type ?? existing.type ?? "universal";
-  if (!PROJECT_TYPES.includes(type)) {
-    throw makeError("Project type is not valid.");
-  }
-
-  let rawPlaceIds = input.placeIds ?? existing.placeIds ?? [];
-  if (input.placeId !== undefined) rawPlaceIds = [input.placeId];
-  if (!Array.isArray(rawPlaceIds)) rawPlaceIds = [rawPlaceIds];
-
-  const placeIds = [...new Set(
-    rawPlaceIds.map((value) => String(value ?? "").trim()).filter(Boolean)
-  )];
-  for (const placeId of placeIds) {
-    if (!/^\d+$/.test(placeId)) {
-      throw makeError("Place ID can only use numbers.");
-    }
-  }
-
-  if (type === "multi" && placeIds.length === 0) type = "universal";
-  if (type === "universal") placeIds.length = 0;
-  if (type === "one" && placeIds.length !== 1) {
-    throw makeError("Place ID is required for One Game.");
-  }
-
-  const fallbackType = input.fallbackType ?? existing.fallbackType ?? "kick";
-  if (!FALLBACK_TYPES.includes(fallbackType)) {
-    throw makeError("Fallback type is not valid.");
-  }
-  const fallbackText = String(
-    input.fallbackText ?? existing.fallbackText ?? ""
-  ).trim().slice(0, 500) || "This game is not supported.";
-  const keylessValue = input.keyless ?? existing.keyless ?? true;
-  const keyless = keylessValue === true || keylessValue === "true";
-
-  return { type, placeIds, fallbackType, fallbackText, keyless };
-}
-
-export function normalizeLoaderSupport(project, input = {}, existing = {}, options = {}) {
-  const validate = options.validate !== false;
-  if (project.type === "universal") {
-    return { supportAll: true, placeIds: [] };
-  }
-
-  const projectPlaceIds = (project.placeIds || []).map(String);
-  let rawPlaceIds = input.placeIds ?? existing.placeIds ?? [];
-  if (!Array.isArray(rawPlaceIds)) rawPlaceIds = [rawPlaceIds];
-  let placeIds = [...new Set(
-    rawPlaceIds.map((value) => String(value ?? "").trim()).filter(Boolean)
-  )];
-
-  for (const placeId of placeIds) {
-    if (!/^\d+$/.test(placeId)) {
-      throw makeError("Place ID can only use numbers.");
-    }
-    if (validate && input.placeIds !== undefined && !projectPlaceIds.includes(placeId)) {
-      throw makeError("Game support can only use games from this project.");
-    }
-  }
-  placeIds = placeIds.filter((placeId) => projectPlaceIds.includes(placeId));
-
-  const supportAllValue = input.supportAll ?? existing.supportAll ?? false;
-  let supportAll = supportAllValue === true || supportAllValue === "true";
-  if (supportAll) placeIds = [...projectPlaceIds];
-  if (placeIds.length === projectPlaceIds.length && projectPlaceIds.length > 0) {
-    supportAll = true;
-  }
-  if (placeIds.length === 0 && validate) {
-    throw makeError("Select at least one supported game.");
-  }
-
-  return { supportAll, placeIds };
-}
-
-async function listProjectRecords() {
-  assertStorage();
-  const blobs = await listAll("projects/");
-  const metaBlobs = blobs.filter((blob) => blob.pathname.endsWith("/meta.json"));
-  const projects = [];
-  for (const blob of metaBlobs) {
-    const text = await readText(blob.pathname);
-    if (!text) continue;
-    try {
-      projects.push(normalizeProjectMeta(JSON.parse(text), blob.pathname));
-    } catch {
-      // Skip a broken meta file instead of breaking the whole list.
-    }
-  }
-  return projects;
-}
-
-async function listLoaderRecords() {
-  assertStorage();
-  const blobs = await listAll("loaders/");
-  const metaBlobs = blobs.filter((blob) => blob.pathname.endsWith("/meta.json"));
-  const loaders = [];
-  for (const blob of metaBlobs) {
-    const text = await readText(blob.pathname);
-    if (!text) continue;
-    try {
-      loaders.push(normalizeLoaderMeta(JSON.parse(text), blob.pathname));
-    } catch {
-      // Skip a broken meta file instead of breaking the whole list.
-    }
-  }
-  return loaders;
 }
 
 function projectFromLegacy(loader) {
   return {
-    version: 5,
+    version: 6,
     id: loader.proId || loader.id,
-    name: loader.name,
+    name: loader.name || "Untitled project",
     type: loader.type || "universal",
-    placeIds: Array.isArray(loader.placeIds) ? loader.placeIds : [],
+    placeIds: Array.isArray(loader.placeIds) ? loader.placeIds.map(String) : [],
     fallbackType: loader.fallbackType || "kick",
     fallbackText: loader.fallbackText || "",
     keyless: true,
-    createdAt: loader.createdAt,
+    createdAt: loader.createdAt || null,
+    updatedAt: loader.updatedAt || loader.createdAt || null,
     legacy: true,
   };
 }
 
 function pseudoLoaderFromLegacy(loader) {
+  const project = projectFromLegacy(loader);
   return {
     ...loader,
-    projectId: loader.proId || loader.id,
+    id: loader.proId || loader.id,
+    projectId: project.id,
     supportAll: true,
-    placeIds: Array.isArray(loader.placeIds) ? loader.placeIds : [],
+    placeIds: project.placeIds,
+    fallbackType: project.fallbackType,
+    fallbackText: project.fallbackText,
     legacy: true,
   };
 }
 
-function attachLoaders(project, loaderRecords) {
-  const loaders = loaderRecords
-    .filter((loader) => loader.projectId === project.id)
-    .sort((a, b) => String(b.createdAt || "").localeCompare(String(a.createdAt || "")));
+async function readMetaList(prefix, normalize) {
+  const blobs = await listAll(prefix);
+  const items = [];
+  for (const blob of blobs) {
+    if (!blob.pathname.endsWith("/meta.json")) continue;
+    const text = await readText(blob.pathname);
+    if (!text) continue;
+    try {
+      items.push(normalize(JSON.parse(text), blob.pathname));
+    } catch {
+      // Skip a broken meta file instead of breaking the whole list.
+    }
+  }
+  return items;
+}
 
-  if (project.legacy) {
-    const legacy = loaderRecords.find(
-      (loader) => !loader.projectId && (loader.proId || loader.id) === project.id
+async function readVersionRecords(prefix) {
+  const blobs = await listAll(prefix);
+  const records = [];
+  for (const blob of blobs) {
+    if (!blob.pathname.includes("/versions/")) continue;
+    if (!blob.pathname.endsWith(".json")) continue;
+    const text = await readText(blob.pathname);
+    if (!text) continue;
+    try {
+      const record = JSON.parse(text);
+      records.push({ ...record, pathname: blob.pathname });
+    } catch {
+      // Skip a broken version record.
+    }
+  }
+  return records.sort((a, b) =>
+    String(a.version || "").localeCompare(String(b.version || ""))
+  );
+}
+
+function latestRecordById(records, getId) {
+  const latest = new Map();
+  for (const record of records) {
+    const id = getId(record);
+    if (id) latest.set(id, record);
+  }
+  return latest;
+}
+
+async function loadDatabase() {
+  assertStorage();
+
+  const [projectMetas, loaderMetas, projectVersions, loaderVersions] =
+    await Promise.all([
+      readMetaList("projects/", normalizeProjectMeta),
+      readMetaList("loaders/", normalizeLoaderMeta),
+      readVersionRecords("database/projects/"),
+      readVersionRecords("database/loaders/"),
+    ]);
+
+  const latestProjectVersion = latestRecordById(
+    projectVersions,
+    (record) => record.project?.id || record.id
+  );
+  const latestLoaderVersion = latestRecordById(
+    loaderVersions,
+    (record) => record.loader?.proId || record.proId || record.id
+  );
+
+  const projectsById = new Map();
+  for (const meta of projectMetas) projectsById.set(meta.id, meta);
+  for (const [id, record] of latestProjectVersion) {
+    const base = projectsById.get(id) || {};
+    projectsById.set(
+      id,
+      normalizeProjectMeta(
+        {
+          ...base,
+          ...(record.project || {}),
+          id,
+          sourceVersion: record.version,
+          updatedAt: record.createdAt || record.project?.updatedAt,
+        },
+        "projects/" + id + "/meta.json"
+      )
     );
-    if (legacy) loaders.push(pseudoLoaderFromLegacy(legacy));
   }
 
-  return { ...project, loaders };
+  const loadersById = new Map();
+  const sourceByLoaderId = new Map();
+  for (const meta of loaderMetas) {
+    loadersById.set(meta.proId || meta.id, meta);
+  }
+  for (const [id, record] of latestLoaderVersion) {
+    const base = loadersById.get(id) || {};
+    const loader = normalizeLoaderMeta(
+      {
+        ...base,
+        ...(record.loader || {}),
+        id,
+        proId: id,
+        sourcePath: record.pathname,
+        sourceVersion: record.version,
+        sourceVersionPath: record.pathname,
+        sourceHash: record.sourceHash || null,
+        sourceLength: record.sourceLength ?? null,
+        updatedAt: record.createdAt || record.loader?.updatedAt,
+      },
+      "loaders/" + id + "/meta.json"
+    );
+    loadersById.set(id, loader);
+    if (typeof record.source === "string") {
+      sourceByLoaderId.set(id, record.source);
+    }
+  }
+
+  let loaders = [...loadersById.values()];
+  const legacyLoaders = loaders.filter((loader) => !loader.projectId);
+  for (const legacyLoader of legacyLoaders) {
+    const project = projectFromLegacy(legacyLoader);
+    if (!projectsById.has(project.id)) {
+      projectsById.set(project.id, project);
+    }
+  }
+  loaders = loaders.map((loader) =>
+    loader.projectId ? loader : pseudoLoaderFromLegacy(loader)
+  );
+
+  const projects = [...projectsById.values()].map((project) => ({
+    ...project,
+    loaders: loaders.filter((loader) => loader.projectId === project.id),
+  }));
+
+  const byCreatedDesc = (a, b) =>
+    String(b.createdAt || "").localeCompare(String(a.createdAt || ""));
+  projects.sort(byCreatedDesc);
+  loaders.sort(byCreatedDesc);
+
+  return { projects, loaders, sourceByLoaderId };
+}
+
+async function writeProjectVersion(project) {
+  const version = newVersionId();
+  const now = new Date().toISOString();
+  const savedProject = {
+    ...project,
+    version: 6,
+    sourceVersion: version,
+    updatedAt: now,
+    createdAt: project.createdAt || now,
+  };
+  delete savedProject.loaders;
+  delete savedProject.legacy;
+
+  const versionPath =
+    "database/projects/" + savedProject.id + "/versions/" + version + ".json";
+  await writeText(
+    versionPath,
+    JSON.stringify(
+      {
+        kind: "project",
+        version,
+        id: savedProject.id,
+        project: savedProject,
+        createdAt: now,
+      },
+      null,
+      2
+    ),
+    false
+  );
+
+  const verifyText = await readText(versionPath);
+  const verifyRecord = verifyText ? JSON.parse(verifyText) : null;
+  if (!verifyRecord || verifyRecord.version !== version) {
+    throw fail(500, "Save verification failed for project.");
+  }
+
+  await writeText(
+    "projects/" + savedProject.id + "/meta.json",
+    JSON.stringify(savedProject, null, 2),
+    true
+  );
+  return savedProject;
+}
+
+async function writeLoaderVersion(loader, source) {
+  const version = newVersionId();
+  const now = new Date().toISOString();
+  const versionPath =
+    "database/loaders/" + loader.proId + "/versions/" + version + ".json";
+  const hash = sourceHash(source);
+  const savedLoader = {
+    ...loader,
+    version: 6,
+    id: loader.proId,
+    sourcePath: versionPath,
+    sourceVersion: version,
+    sourceVersionPath: versionPath,
+    sourceHash: hash,
+    sourceLength: Buffer.byteLength(String(source), "utf8"),
+    updatedAt: now,
+    createdAt: loader.createdAt || now,
+  };
+  delete savedLoader.legacy;
+  delete savedLoader.keys;
+
+  await writeText(
+    versionPath,
+    JSON.stringify(
+      {
+        kind: "loader",
+        version,
+        id: savedLoader.proId,
+        proId: savedLoader.proId,
+        loader: savedLoader,
+        source: String(source),
+        sourceHash: hash,
+        sourceLength: savedLoader.sourceLength,
+        createdAt: now,
+      },
+      null,
+      2
+    ),
+    false
+  );
+
+  const verifyText = await readText(versionPath);
+  const verifyRecord = verifyText ? JSON.parse(verifyText) : null;
+  if (
+    !verifyRecord ||
+    verifyRecord.version !== version ||
+    verifyRecord.source !== String(source) ||
+    verifyRecord.sourceHash !== hash
+  ) {
+    throw fail(500, "Save verification failed for main.lua.");
+  }
+
+  await writeText(
+    "loaders/" + savedLoader.proId + "/meta.json",
+    JSON.stringify(savedLoader, null, 2),
+    true
+  );
+  return savedLoader;
+}
+
+function usedIds(database, exceptProjectId = null, exceptLoaderId = null) {
+  const ids = new Set();
+  for (const project of database.projects) {
+    if (project.id !== exceptProjectId) ids.add(project.id);
+  }
+  for (const loader of database.loaders) {
+    if ((loader.proId || loader.id) === exceptLoaderId) continue;
+    if (loader.id) ids.add(loader.id);
+    if (loader.proId) ids.add(loader.proId);
+    if (loader.mainId) ids.add(loader.mainId);
+  }
+  return ids;
+}
+
+function cleanCustomId(customId, currentId) {
+  if (
+    customId === undefined ||
+    customId === null ||
+    String(customId).trim() === ""
+  ) {
+    return currentId;
+  }
+  const nextId = String(customId).trim();
+  if (!/^[A-Za-z0-9_-]{3,32}$/.test(nextId)) {
+    throw fail(400, "Custom ID can only use 3-32 letters, numbers, - and _.");
+  }
+  return nextId;
+}
+
+async function readStoredSource(loader, database = null) {
+  if (!loader) return null;
+  const loaderId = loader.proId || loader.id;
+  if (database?.sourceByLoaderId?.has(loaderId)) {
+    return database.sourceByLoaderId.get(loaderId);
+  }
+  const pathname = loader.sourceVersionPath || loader.sourcePath;
+  const text = await readText(pathname);
+  if (typeof text === "string") {
+    if (pathname && pathname.endsWith(".json")) {
+      try {
+        const record = JSON.parse(text);
+        if (typeof record.source === "string") return record.source;
+      } catch {
+        return null;
+      }
+    }
+    return text;
+  }
+  const fresh = database || (await loadDatabase());
+  return fresh.sourceByLoaderId.get(loaderId) ?? null;
 }
 
 export async function listProjects() {
-  const [projectRecords, loaderRecords] = await Promise.all([
-    listProjectRecords(),
-    listLoaderRecords(),
-  ]);
-  const rawIds = new Set(projectRecords.map((project) => project.id));
-  const legacyProjects = loaderRecords
-    .filter((loader) => !loader.projectId && loader.proId && !rawIds.has(loader.proId))
-    .map(projectFromLegacy);
-
-  return [...projectRecords, ...legacyProjects]
-    .map((project) => attachLoaders(project, loaderRecords))
-    .sort((a, b) => String(b.createdAt || "").localeCompare(String(a.createdAt || "")));
-}
-
-export async function listLoaders() {
-  const loaders = await listLoaderRecords();
-  return loaders.sort((a, b) =>
-    String(b.createdAt || "").localeCompare(String(a.createdAt || ""))
-  );
-}
-
-async function collectUsedIds() {
-  const [projects, loaders] = await Promise.all([
-    listProjectRecords(),
-    listLoaderRecords(),
-  ]);
-  const usedIds = new Set();
-  for (const project of projects) usedIds.add(project.id);
-  for (const loader of loaders) {
-    if (loader.id) usedIds.add(loader.id);
-    if (loader.proId) usedIds.add(loader.proId);
-    if (loader.mainId) usedIds.add(loader.mainId);
-  }
-  return usedIds;
-}
-
-function allocateId(usedIds) {
-  let id = inviteId(20);
-  while (usedIds.has(id)) id = inviteId(20);
-  usedIds.add(id);
-  return id;
-}
-
-function validateCustomId(customId, usedIds, currentId) {
-  if (!/^[A-Za-z0-9_-]{3,32}$/.test(customId)) {
-    throw makeError("Custom ID can only use 3-32 letters, numbers, - and _.");
-  }
-  if (customId !== currentId && usedIds.has(customId)) {
-    throw makeError("Custom ID is already used.", 409);
-  }
-}
-
-// Split an old project+loader record into one project and one loader.
-// The old id stays as the project id, so the old loadstring keeps working
-// as the project loadstring.
-async function splitLegacyProject(legacy) {
-  const source = await readText(legacy.sourcePath);
-  if (source === null) throw makeError("main.lua not found.", 404);
-
-  const projectRecords = await listProjectRecords();
-  let project = projectRecords.find((item) => item.id === legacy.proId) || null;
-  if (!project) {
-    const { legacy: _legacy, ...projectData } = projectFromLegacy(legacy);
-    project = { ...projectData, version: 6 };
-  }
-
-  const usedIds = await collectUsedIds();
-  const proId = allocateId(usedIds);
-  const mainId = allocateId(usedIds);
-  const sourcePath = "loaders/" + proId + "/main-" + mainId + ".lua";
-  const loader = {
-    version: 6,
-    id: proId,
-    proId,
-    mainId,
-    projectId: project.id,
-    name: legacy.name,
-    supportAll: true,
-    placeIds: project.type === "universal" ? [] : [...(project.placeIds || [])],
-    sourcePath,
-    createdAt: legacy.createdAt || new Date().toISOString(),
-  };
-
-  await writeText(sourcePath, source, false);
-  await writeJson("loaders/" + proId + "/meta.json", loader, false);
-  await writeJson("projects/" + project.id + "/meta.json", project, true);
-  await deleteFolder("loaders/" + legacy.proId + "/");
-
-  return { project, loader };
-}
-
-async function ensureProjectRecord(id) {
-  const projectRecords = await listProjectRecords();
-  const project = projectRecords.find((item) => item.id === id);
-  if (project) return { project, migratedLoader: null };
-
-  const loaderRecords = await listLoaderRecords();
-  const legacy = loaderRecords.find(
-    (loader) => !loader.projectId && loader.proId === id
-  );
-  if (!legacy) throw makeError("Project not found.", 404);
-
-  const split = await splitLegacyProject(legacy);
-  return { project: split.project, migratedLoader: split.loader };
+  const database = await loadDatabase();
+  return database.projects;
 }
 
 export async function getProjectById(id) {
-  const projects = await listProjects();
-  return projects.find((project) => project.id === id) || null;
+  const database = await loadDatabase();
+  return database.projects.find((project) => project.id === id) || null;
 }
 
 export async function createProject(input = {}) {
+  const database = await loadDatabase();
   const name = String(input.name || "").trim();
-  if (!name) throw makeError("Project name is required.");
-
+  if (!name) throw fail(400, "Project name is required.");
   const settings = normalizeProjectSettings(input);
-  const usedIds = await collectUsedIds();
-  const id = allocateId(usedIds);
-  const project = {
+  const ids = usedIds(database);
+  let id = inviteId(20);
+  while (ids.has(id)) id = inviteId(20);
+  const now = new Date().toISOString();
+  const project = await writeProjectVersion({
     version: 6,
     id,
     name,
     ...settings,
-    createdAt: new Date().toISOString(),
-  };
-
-  await writeJson("projects/" + id + "/meta.json", project, false);
+    keyless: input.keyless !== false,
+    createdAt: now,
+    updatedAt: now,
+  });
   return { ...project, loaders: [] };
 }
 
 export async function updateProject(id, input = {}) {
-  const { project } = await ensureProjectRecord(id);
+  const database = await loadDatabase();
+  const project = database.projects.find((item) => item.id === id) || null;
+  if (!project) throw fail(404, "Project not found.");
 
-  const name = input.name === undefined ? project.name : String(input.name).trim();
-  if (!name) throw makeError("Project name is required.");
-
-  const settings = normalizeProjectSettings(input, project);
-  const customId =
-    input.customId === undefined ? "" : String(input.customId).trim();
-  const nextId = customId || id;
-
-  if (customId) {
-    const usedIds = await collectUsedIds();
-    validateCustomId(customId, usedIds, id);
+  const nextId = cleanCustomId(input.customId, project.id);
+  if (nextId !== project.id && usedIds(database, project.id).has(nextId)) {
+    throw fail(409, "Custom ID is already used.");
   }
 
-  const { loaders: _loaders, legacy: _legacy, ...projectMeta } = project;
-  const nextProject = {
-    ...projectMeta,
-    version: 6,
+  const name =
+    input.name === undefined ? project.name : String(input.name || "").trim();
+  if (!name) throw fail(400, "Project name is required.");
+  const settings = normalizeProjectSettings(input, project);
+  const savedProject = await writeProjectVersion({
+    ...project,
     id: nextId,
     name,
     ...settings,
-  };
+    keyless: input.keyless === undefined ? project.keyless !== false : Boolean(input.keyless),
+  });
 
-  if (nextId !== id) {
-    await writeJson("projects/" + nextId + "/meta.json", nextProject, false);
-
-    const loaderRecords = await listLoaderRecords();
-    for (const loader of loaderRecords) {
-      if (loader.projectId !== id) continue;
-      const { legacy: _loaderLegacy, ...loaderMeta } = loader;
-      await writeJson("loaders/" + loader.proId + "/meta.json", {
-        ...loaderMeta,
-        projectId: nextId,
-      });
+  if (nextId !== project.id) {
+    const projectLoaders = database.loaders.filter(
+      (loader) => loader.projectId === project.id && !loader.legacy
+    );
+    for (const loader of projectLoaders) {
+      const source = await readStoredSource(loader, database);
+      if (typeof source !== "string") {
+        throw fail(404, "main.lua not found for loader " + loader.name + ".");
+      }
+      await writeLoaderVersion(
+        {
+          ...loader,
+          projectId: nextId,
+          fallbackType: savedProject.fallbackType,
+          fallbackText: savedProject.fallbackText,
+        },
+        source
+      );
     }
-
-    await deleteFolder("projects/" + id + "/");
-  } else {
-    await writeJson("projects/" + id + "/meta.json", nextProject);
+    await deleteFolder("projects/" + project.id + "/");
+    await deleteFolder("database/projects/" + project.id + "/");
   }
 
-  // Keep loader game support inside the new project games.
-  const loaderRecords = await listLoaderRecords();
-  for (const loader of loaderRecords) {
-    if (loader.projectId !== nextId) continue;
-    const support = normalizeLoaderSupport(nextProject, {}, loader, {
-      validate: false,
-    });
-    if (
-      support.supportAll !== loader.supportAll ||
-      support.placeIds.join(",") !== (loader.placeIds || []).join(",")
-    ) {
-      const { legacy: _loaderLegacy, ...loaderMeta } = loader;
-      await writeJson("loaders/" + loader.proId + "/meta.json", {
-        ...loaderMeta,
-        ...support,
-      });
+  const fresh = await loadDatabase();
+  return (
+    fresh.projects.find((item) => item.id === nextId) || {
+      ...savedProject,
+      loaders: [],
     }
-  }
-
-  return getProjectById(nextId);
+  );
 }
 
 export async function deleteProject(id) {
-  const [projectRecords, loaderRecords] = await Promise.all([
-    listProjectRecords(),
-    listLoaderRecords(),
-  ]);
-  const project = projectRecords.find((item) => item.id === id);
-  const legacy = loaderRecords.find(
-    (loader) => !loader.projectId && loader.proId === id
+  const database = await loadDatabase();
+  const project = database.projects.find((item) => item.id === id) || null;
+  if (!project) throw fail(404, "Project not found.");
+
+  const projectLoaders = database.loaders.filter(
+    (loader) => loader.projectId === project.id
   );
-  const childLoaders = loaderRecords.filter(
-    (loader) => loader.projectId === id
-  );
-
-  if (!project && !legacy && childLoaders.length === 0) {
-    throw makeError("Project not found.", 404);
+  for (const loader of projectLoaders) {
+    await deleteFolder("loaders/" + (loader.proId || loader.id) + "/");
+    await deleteFolder("database/loaders/" + (loader.proId || loader.id) + "/");
   }
+  await deleteFolder("projects/" + project.id + "/");
+  await deleteFolder("database/projects/" + project.id + "/");
+  return project;
+}
 
-  for (const loader of childLoaders) {
-    await deleteFolder("loaders/" + loader.proId + "/");
+export async function listLoaders() {
+  const database = await loadDatabase();
+  return database.loaders;
+}
+
+function normalizeLoaderSupport(input, existing, project) {
+  const projectPlaceIds = Array.isArray(project?.placeIds)
+    ? project.placeIds.map(String)
+    : [];
+  let supportAll =
+    input.supportAll === undefined
+      ? existing?.supportAll
+      : Boolean(input.supportAll);
+  let placeIds =
+    input.placeIds === undefined
+      ? [...(existing?.placeIds || [])]
+      : Array.isArray(input.placeIds)
+        ? input.placeIds.map(String)
+        : [String(input.placeIds)];
+
+  if (!project || project.type === "universal" || projectPlaceIds.length === 0) {
+    return { supportAll: true, placeIds: [] };
   }
-  if (legacy) await deleteFolder("loaders/" + legacy.proId + "/");
-  if (project) await deleteFolder("projects/" + id + "/");
-
-  return true;
+  if (supportAll === undefined) {
+    supportAll = placeIds.length === 0 || placeIds.length === projectPlaceIds.length;
+  }
+  placeIds = [...new Set(placeIds.filter((placeId) => projectPlaceIds.includes(placeId)))];
+  if (supportAll) placeIds = [...projectPlaceIds];
+  if (!supportAll && placeIds.length === 0) {
+    throw fail(400, "Select at least one supported game.");
+  }
+  return { supportAll: Boolean(supportAll), placeIds };
 }
 
 export async function createLoader(input = {}) {
-  const projectId = String(input.projectId || "").trim();
-  if (!projectId) throw makeError("Project is required.");
+  const database = await loadDatabase();
+  const projectId = String(input.projectId || "");
+  let project = database.projects.find((item) => item.id === projectId) || null;
+  if (!project) throw fail(404, "Project not found.");
+  if (project.legacy) {
+    project = await writeProjectVersion(projectFromLegacy(
+      database.loaders.find((loader) => loader.legacy && loader.projectId === project.id) || project
+    ));
+  }
 
-  const { project } = await ensureProjectRecord(projectId);
   const name = String(input.name || "").trim();
-  const source = String(input.source || "");
-  if (!name) throw makeError("Loader name is required.");
-  if (!source.trim()) throw makeError("main.lua is required.");
+  const source = String(input.source ?? input.main ?? input.mainLua ?? "");
+  if (!name) throw fail(400, "Loader name is required.");
+  if (!source.trim()) throw fail(400, "main.lua is required.");
 
-  const support = normalizeLoaderSupport(project, input);
-  const usedIds = await collectUsedIds();
-  const proId = allocateId(usedIds);
-  const mainId = allocateId(usedIds);
-  const sourcePath = "loaders/" + proId + "/main-" + mainId + ".lua";
-  const loader = {
-    version: 6,
-    id: proId,
-    proId,
-    mainId,
-    projectId: project.id,
-    name,
-    ...support,
-    sourcePath,
-    createdAt: new Date().toISOString(),
-  };
+  const support = normalizeLoaderSupport(input, null, project);
+  const ids = usedIds(database);
+  let proId = inviteId(20);
+  while (ids.has(proId)) proId = inviteId(20);
+  let mainId = inviteId(20);
+  while (mainId === proId || ids.has(mainId)) mainId = inviteId(20);
 
-  await writeText(sourcePath, source, false);
-  await writeJson("loaders/" + proId + "/meta.json", loader, false);
-  return loader;
+  const now = new Date().toISOString();
+  return writeLoaderVersion(
+    {
+      version: 6,
+      id: proId,
+      proId,
+      mainId,
+      projectId: project.id,
+      name,
+      ...support,
+      fallbackType: project.fallbackType,
+      fallbackText: project.fallbackText,
+      enablePrint:
+        input.enablePrint === undefined
+          ? !source.startsWith(ENABLE_PRINT_OFF_MARKER)
+          : Boolean(input.enablePrint),
+      createdAt: now,
+      updatedAt: now,
+    },
+    source
+  );
 }
 
 export async function updateLoader(id, input = {}) {
-  const loaderRecords = await listLoaderRecords();
-  let loader = loaderRecords.find(
-    (item) => item.proId === id || item.id === id
+  const database = await loadDatabase();
+  const loader =
+    database.loaders.find((item) => item.proId === id) ||
+    database.loaders.find((item) => item.id === id) ||
+    null;
+  if (!loader) throw fail(404, "Loader not found.");
+  if (!loader.proId || !loader.mainId) {
+    throw fail(400, "This loader uses an old format. Publish it again first.");
+  }
+
+  const nextProId = cleanCustomId(input.customId, loader.proId);
+  const onlyCustomId =
+    input.name === undefined &&
+    input.source === undefined &&
+    input.main === undefined &&
+    input.mainLua === undefined &&
+    input.supportAll === undefined &&
+    input.placeIds === undefined &&
+    input.enablePrint === undefined;
+  if (loader.legacy && onlyCustomId && nextProId === loader.proId) {
+    return loader;
+  }
+  if (
+    nextProId !== loader.proId &&
+    usedIds(database, null, loader.proId).has(nextProId)
+  ) {
+    throw fail(409, "Custom ID is already used.");
+  }
+
+  let project =
+    database.projects.find((item) => item.id === (input.projectId || loader.projectId)) ||
+    null;
+  if (!project && loader.legacy) project = projectFromLegacy(loader);
+  if (!project) throw fail(404, "Project not found.");
+
+  const splittingLegacy = Boolean(loader.legacy && nextProId !== loader.proId);
+  if (splittingLegacy) {
+    project = await writeProjectVersion(projectFromLegacy(loader));
+  }
+
+  const name =
+    input.name === undefined ? loader.name : String(input.name || "").trim();
+  if (!name) throw fail(400, "Loader name is required.");
+
+  const inputSource = input.source ?? input.main ?? input.mainLua;
+  const hasNewSource = typeof inputSource === "string" && inputSource.trim() !== "";
+  const source = hasNewSource
+    ? inputSource
+    : await readStoredSource(loader, database);
+  if (typeof source !== "string" || source === "") {
+    throw fail(404, "main.lua not found.");
+  }
+
+  const support = normalizeLoaderSupport(input, loader, project);
+  const keepLegacy = Boolean(loader.legacy && nextProId === loader.proId);
+  const savedLoader = await writeLoaderVersion(
+    {
+      ...loader,
+      id: nextProId,
+      proId: nextProId,
+      projectId: keepLegacy ? null : project.id,
+      name,
+      ...support,
+      type: keepLegacy ? project.type : loader.type,
+      fallbackType: project.fallbackType,
+      fallbackText: project.fallbackText,
+      enablePrint:
+        input.enablePrint === undefined
+          ? loader.enablePrint !== false &&
+            !String(source).startsWith(ENABLE_PRINT_OFF_MARKER)
+          : Boolean(input.enablePrint),
+    },
+    source
   );
-  if (!loader) throw makeError("Loader not found.", 404);
 
-  const wasLegacy = !loader.projectId;
-  if (wasLegacy) {
-    const split = await splitLegacyProject(loader);
-    loader = split.loader;
-  }
-
-  const { project } = await ensureProjectRecord(loader.projectId);
-  const name = input.name === undefined ? loader.name : String(input.name).trim();
-  if (!name) throw makeError("Loader name is required.");
-
-  const supportInputGiven =
-    input.supportAll !== undefined || input.placeIds !== undefined;
-  const support = normalizeLoaderSupport(project, input, loader, {
-    validate: supportInputGiven,
-  });
-
-  const source =
-    typeof input.source === "string" && input.source.trim()
-      ? input.source
-      : null;
-
-  let customId =
-    input.customId === undefined ? "" : String(input.customId).trim();
-  // An old loader is shown with the project id. Saving that same id is
-  // a no-op after the split, not a clash with the project.
-  if (wasLegacy && customId === id) customId = "";
-  const nextId = customId || loader.proId;
-
-  if (customId) {
-    const usedIds = await collectUsedIds();
-    validateCustomId(customId, usedIds, loader.proId);
-  }
-
-  const { legacy: _legacy, ...loaderMeta } = loader;
-  const nextSourcePath =
-    "loaders/" + nextId + "/main-" + loader.mainId + ".lua";
-  const nextLoader = {
-    ...loaderMeta,
-    version: 6,
-    id: nextId,
-    proId: nextId,
-    projectId: project.id,
-    name,
-    ...support,
-    sourcePath: nextSourcePath,
-  };
-
-  if (nextId !== loader.proId) {
-    const nextSource = source ?? (await readText(loader.sourcePath));
-    if (nextSource === null) throw makeError("main.lua not found.", 404);
-    await writeText(nextSourcePath, nextSource, false);
-    await writeJson("loaders/" + nextId + "/meta.json", nextLoader, false);
+  if (nextProId !== loader.proId) {
     await deleteFolder("loaders/" + loader.proId + "/");
-  } else {
-    if (source !== null) await writeText(loader.sourcePath, source);
-    await writeJson("loaders/" + loader.proId + "/meta.json", nextLoader);
+    await deleteFolder("database/loaders/" + loader.proId + "/");
   }
 
-  return nextLoader;
+  if (keepLegacy) {
+    return pseudoLoaderFromLegacy({ ...savedLoader, projectId: null });
+  }
+  return savedLoader;
 }
 
 export async function deleteLoader(id) {
-  const loaderRecords = await listLoaderRecords();
-  const loader = loaderRecords.find(
-    (item) => item.proId === id || item.id === id
+  const database = await loadDatabase();
+  const loader =
+    database.loaders.find((item) => item.proId === id) ||
+    database.loaders.find((item) => item.id === id) ||
+    null;
+  if (!loader) throw fail(404, "Loader not found.");
+  await deleteFolder("loaders/" + (loader.proId || loader.id) + "/");
+  await deleteFolder("database/loaders/" + (loader.proId || loader.id) + "/");
+  return loader;
+}
+
+export async function getLoader(id) {
+  const database = await loadDatabase();
+  return (
+    database.loaders.find((loader) => loader.proId === id) ||
+    database.loaders.find((loader) => loader.id === id) ||
+    null
   );
-  if (!loader) throw makeError("Loader not found.", 404);
+}
 
-  if (!loader.projectId) {
-    const split = await splitLegacyProject(loader);
-    await deleteFolder("loaders/" + split.loader.proId + "/");
-    return true;
-  }
+export async function getLoaderByProId(proId) {
+  const database = await loadDatabase();
+  return database.loaders.find((loader) => loader.proId === proId) || null;
+}
 
-  await deleteFolder("loaders/" + loader.proId + "/");
-  return true;
+export async function getLoaderByMainId(mainId) {
+  const database = await loadDatabase();
+  return database.loaders.find((loader) => loader.mainId === mainId) || null;
 }
 
 export async function getLoaderSource(loader) {
-  return readText(loader.sourcePath);
+  assertStorage();
+  return readStoredSource(loader);
 }
 
 export async function consumeUnlockUse(useKey) {
   assertStorage();
   try {
-    await writeText("unlock-uses/" + useKey + ".txt", "used", false);
+    await put(
+      "used-tokens/" + useKey + ".json",
+      JSON.stringify({ usedAt: new Date().toISOString() }),
+      {
+        access: blobAccess(),
+        allowOverwrite: false,
+        contentType: "application/json; charset=utf-8",
+      }
+    );
     return true;
-  } catch {
-    return false;
+  } catch (error) {
+    const message = String(error?.message || error);
+    if (/already exists|allowOverwrite|precondition/i.test(message)) return false;
+    throw error;
   }
 }
