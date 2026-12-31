@@ -84,6 +84,29 @@ export function sendError(res, status, message) {
   return res.status(status).json({ error: message });
 }
 
+// Temporary admin gate until accounts exist. Write routes call this
+// before changing anything. Set ADMIN_KEY in Vercel env vars.
+export function requireAdmin(req, res) {
+  const adminKey = process.env.ADMIN_KEY || "";
+  if (!adminKey) {
+    sendError(res, 503, "Admin key is not set on the server.");
+    return false;
+  }
+
+  const given = String(req.headers?.["x-admin-key"] || "");
+  const givenBuffer = Buffer.from(given);
+  const adminBuffer = Buffer.from(adminKey);
+  if (
+    givenBuffer.length !== adminBuffer.length ||
+    !timingSafeEqual(givenBuffer, adminBuffer)
+  ) {
+    sendError(res, 401, "Admin key is wrong.");
+    return false;
+  }
+
+  return true;
+}
+
 export function isBrowserRequest(req) {
   const headers = req.headers || {};
   const accept = String(headers.accept || "");
@@ -330,11 +353,12 @@ if typeof(loadstring) ~= "function" then
     fail("loadstring is not available")
 end
 
+local SUPPORT_ALL = ${loader.supportAll ? "true" : "false"}
 local SUPPORTED_PLACE_IDS = { ${supportedPlaces} }
 local FALLBACK_TYPE = ${JSON.stringify(fallbackType)}
 local FALLBACK_TEXT = ${JSON.stringify(fallbackText)}
 
-if next(SUPPORTED_PLACE_IDS) ~= nil and not SUPPORTED_PLACE_IDS[game.PlaceId] then
+local function runFallback()
     if FALLBACK_TYPE == "kick" then
         local player = game:GetService("Players").LocalPlayer
         if player then
@@ -353,6 +377,11 @@ if next(SUPPORTED_PLACE_IDS) ~= nil and not SUPPORTED_PLACE_IDS[game.PlaceId] th
     elseif FALLBACK_TYPE == "warn" then
         warn(FALLBACK_TEXT)
     end
+end
+
+if (not SUPPORT_ALL and next(SUPPORTED_PLACE_IDS) == nil)
+    or (next(SUPPORTED_PLACE_IDS) ~= nil and not SUPPORTED_PLACE_IDS[game.PlaceId]) then
+    runFallback()
     return
 end
 
@@ -496,7 +525,7 @@ local function rc4Decrypt(data, key)
         end
     end
     if #chunk > 0 then
-        out[#chunk + 1] = string.char(table.unpack(chunk))
+        out[#out + 1] = string.char(table.unpack(chunk))
     end
     return table.concat(out)
 end
@@ -516,14 +545,18 @@ return mainFunction()
 `;
 }
 
-// Project loadstring: checks the game, then runs the first loader
-// that supports this Place ID. Loader loadstrings still work directly.
+// Project loadstring: checks the game, then runs a loader that supports
+// this Place ID. Specific loaders win over All games loaders, and the
+// newest loader wins inside the same group.
 export function projectSource(project, loaders = []) {
   const supportedPlaces = supportedPlacesLua(project.placeIds);
   const { fallbackType, fallbackText } = fallbackSettings(project);
-  const sortedLoaders = [...loaders].sort((a, b) =>
-    String(a.createdAt || "").localeCompare(String(b.createdAt || ""))
-  );
+  const sortedLoaders = [...loaders].sort((a, b) => {
+    const supportOrder =
+      Number(Boolean(a.supportAll)) - Number(Boolean(b.supportAll));
+    if (supportOrder !== 0) return supportOrder;
+    return String(b.createdAt || "").localeCompare(String(a.createdAt || ""));
+  });
   const loaderEntries = sortedLoaders
     .map((loader) => {
       const places = supportedPlacesLua(loader.placeIds);
