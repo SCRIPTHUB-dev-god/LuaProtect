@@ -1,4 +1,4 @@
-// Shared server helpers for the loader API and file route.
+// Shared server helpers for the project, loader, and file routes.
 import { createHash, createHmac, randomBytes, timingSafeEqual } from "node:crypto";
 
 export const SITE_URL = "https://luau-pro.vercel.app";
@@ -29,14 +29,31 @@ export function publicLoader(loader) {
   return {
     id,
     name: loader.name,
-    type: loader.type || "universal",
+    projectId: loader.projectId || null,
+    supportAll: Boolean(loader.supportAll),
     placeIds: Array.isArray(loader.placeIds) ? loader.placeIds : [],
-    fallbackType: loader.fallbackType || "kick",
-    fallbackText: loader.fallbackText || "",
     createdAt: loader.createdAt,
     keyRequired: false,
     url: SITE_URL + "/files/v1/" + id + ".lua",
     loadstring: loadstringFor(id),
+  };
+}
+
+export function publicProject(project) {
+  const loaders = Array.isArray(project.loaders) ? project.loaders : [];
+  return {
+    id: project.id,
+    name: project.name,
+    type: project.type || "universal",
+    placeIds: Array.isArray(project.placeIds) ? project.placeIds : [],
+    fallbackType: project.fallbackType || "kick",
+    fallbackText: project.fallbackText || "",
+    keyless: project.keyless !== false,
+    createdAt: project.createdAt,
+    loaderCount: loaders.length,
+    loaders: loaders.map(publicLoader),
+    url: SITE_URL + "/files/v1/" + project.id + ".lua",
+    loadstring: loadstringFor(project.id),
   };
 }
 
@@ -273,19 +290,28 @@ export function encryptSource(source, minuteKeyHex) {
   ).toString("base64");
 }
 
+function supportedPlacesLua(placeIds) {
+  return (Array.isArray(placeIds) ? placeIds : [])
+    .filter((placeId) => /^\d+$/.test(String(placeId)))
+    .map((placeId) => "[" + String(placeId) + "] = true")
+    .join(", ");
+}
+
+function fallbackSettings(item) {
+  return {
+    fallbackType: ["kick", "notif", "print", "warn"].includes(item.fallbackType)
+      ? item.fallbackType
+      : "kick",
+    fallbackText: String(item.fallbackText || "This game is not supported."),
+  };
+}
+
 // proA.lua does not carry the token or decrypt key. It asks the server
 // for an automatic key, fetches the ciphertext, asks for this minute key,
 // decrypts, then runs. The user does not set a key.
 export function proASource(loader) {
-  const placeIds = Array.isArray(loader.placeIds) ? loader.placeIds : [];
-  const supportedPlaces = placeIds
-    .filter((placeId) => /^\d+$/.test(String(placeId)))
-    .map((placeId) => "[" + String(placeId) + "] = true")
-    .join(", ");
-  const fallbackType = ["kick", "notif", "print", "warn"].includes(loader.fallbackType)
-    ? loader.fallbackType
-    : "kick";
-  const fallbackText = String(loader.fallbackText || "This game is not supported.");
+  const supportedPlaces = supportedPlacesLua(loader.placeIds);
+  const { fallbackType, fallbackText } = fallbackSettings(loader);
 
   return `-- proA.lua
 -- proId: ${loader.proId}
@@ -487,5 +513,92 @@ if not mainFunction then
 end
 
 return mainFunction()
+`;
+}
+
+// Project loadstring: checks the game, then runs the first loader
+// that supports this Place ID. Loader loadstrings still work directly.
+export function projectSource(project, loaders = []) {
+  const supportedPlaces = supportedPlacesLua(project.placeIds);
+  const { fallbackType, fallbackText } = fallbackSettings(project);
+  const sortedLoaders = [...loaders].sort((a, b) =>
+    String(a.createdAt || "").localeCompare(String(b.createdAt || ""))
+  );
+  const loaderEntries = sortedLoaders
+    .map((loader) => {
+      const places = supportedPlacesLua(loader.placeIds);
+      return (
+        '    { url = "' + SITE_URL + "/files/v1/" + (loader.proId || loader.id) +
+        '.lua", supportAll = ' + (loader.supportAll ? "true" : "false") +
+        ", places = { " + places + " } },"
+      );
+    })
+    .join("\n");
+
+  return `-- project.lua
+-- projectId: ${project.id}
+local SUPPORTED_PLACE_IDS = { ${supportedPlaces} }
+local FALLBACK_TYPE = ${JSON.stringify(fallbackType)}
+local FALLBACK_TEXT = ${JSON.stringify(fallbackText)}
+local LOADERS = {
+${loaderEntries}
+}
+
+local function runFallback()
+    if FALLBACK_TYPE == "kick" then
+        local player = game:GetService("Players").LocalPlayer
+        if player then
+            player:Kick("luau pro fallback\\n" .. FALLBACK_TEXT)
+        end
+    elseif FALLBACK_TYPE == "notif" then
+        pcall(function()
+            game:GetService("StarterGui"):SetCore("SendNotification", {
+                Title = "luau pro fallback",
+                Text = FALLBACK_TEXT,
+                Duration = 5,
+            })
+        end)
+    elseif FALLBACK_TYPE == "print" then
+        print(FALLBACK_TEXT)
+    elseif FALLBACK_TYPE == "warn" then
+        warn(FALLBACK_TEXT)
+    end
+end
+
+if next(SUPPORTED_PLACE_IDS) ~= nil and not SUPPORTED_PLACE_IDS[game.PlaceId] then
+    runFallback()
+    return
+end
+
+local selectedUrl = nil
+for _, loader in ipairs(LOADERS) do
+    if loader.supportAll or loader.places[game.PlaceId] then
+        selectedUrl = loader.url
+        break
+    end
+end
+
+if not selectedUrl then
+    if next(SUPPORTED_PLACE_IDS) == nil then
+        warn("[luau-pro] No loader in this project yet.")
+    else
+        runFallback()
+    end
+    return
+end
+
+local okSource, source = pcall(function()
+    return game:HttpGet(selectedUrl)
+end)
+if not okSource or type(source) ~= "string" or source == "" then
+    error("[luau-pro] could not fetch the loader", 0)
+end
+
+local loaderFunction, loadError = loadstring(source, "loader.lua")
+if not loaderFunction then
+    error(loadError, 0)
+end
+
+return loaderFunction()
 `;
 }
