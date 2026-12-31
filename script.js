@@ -144,7 +144,22 @@ function applyIconFallbacks() {
   });
 }
 
+let refreshIconsQueued = false;
 function refreshIcons() {
+  if (refreshIconsQueued) return;
+  refreshIconsQueued = true;
+  const run = () => {
+    refreshIconsQueued = false;
+    refreshIconsNow();
+  };
+  if (typeof window.requestAnimationFrame === "function") {
+    window.requestAnimationFrame(run);
+  } else {
+    run();
+  }
+}
+
+function refreshIconsNow() {
   if (window.lucide && typeof window.lucide.createIcons === "function") {
     window.lucide.createIcons();
     return;
@@ -806,6 +821,7 @@ function openCreateLoader(project) {
 }
 
 async function openEditLoader(project, loader) {
+  closeAllLoaderPage();
   loaderProjectId = project.id;
   editingLoaderId = loader.id;
   editingLoaderSourceLoaded = typeof loader.source === "string";
@@ -1046,7 +1062,11 @@ async function saveLoaderItem() {
   }
 }
 
-on(searchInput, "input", renderProjects);
+let searchRenderTimer = null;
+on(searchInput, "input", () => {
+  window.clearTimeout(searchRenderTimer);
+  searchRenderTimer = window.setTimeout(renderProjects, 120);
+});
 on(addButton, "click", openCreateProject);
 on(cancelBuild, "click", closeProjectPage);
 on(publishButton, "click", publishProject);
