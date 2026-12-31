@@ -1,6 +1,7 @@
 import { getLoaderSource, listProjects } from "./_store.js";
 import {
   SITE_URL,
+  executorIdentityFromData,
   isBlockedBotRequest,
   isBrowserRequest,
   parseJsonBody,
@@ -48,6 +49,13 @@ export default async function handler(req, res) {
       return sendLines(res, 400, ["ERR", "projectId dan placeId wajib ada"]);
     }
 
+    if (!executorIdentityFromData(data)) {
+      return sendLines(res, 403, [
+        "ERR",
+        "executor UNC/sUNC support must be 90% or above",
+      ]);
+    }
+
     const projects = await listProjects();
     const project = projects.find((item) => item.id === projectId) || null;
     if (!project) {
@@ -88,7 +96,7 @@ export default async function handler(req, res) {
     }
     return sendLines(res, 200, [
       "OK",
-      SITE_URL + "/files/v1/" + loaderId + ".lua",
+      SITE_URL + "/files/v1/" + loaderId + ".lua?stage=proA",
       loaderId,
       enablePrint ? "1" : "0",
     ]);
