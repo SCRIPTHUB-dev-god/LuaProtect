@@ -29,6 +29,10 @@ export function publicLoader(loader) {
   return {
     id,
     name: loader.name,
+    type: loader.type || "universal",
+    placeIds: Array.isArray(loader.placeIds) ? loader.placeIds : [],
+    fallbackType: loader.fallbackType || "kick",
+    fallbackText: loader.fallbackText || "",
     createdAt: loader.createdAt,
     keyRequired: false,
     url: SITE_URL + "/files/v1/" + id + ".lua",
@@ -73,8 +77,8 @@ export function isBrowserRequest(req) {
   );
 }
 
-// Saringan bot males dari User-Agent bawaan library fetch.
-// Ini bukan tembok, labelnya bisa diganti.
+// Lazy bot filter from default fetch library user agents.
+// This is not a wall, the label can be changed.
 export function isBlockedBotRequest(req) {
   const userAgent = String(req.headers?.["user-agent"] || "").toLowerCase();
   const blocked = [
@@ -110,8 +114,8 @@ function protectionSecret() {
   );
 }
 
-// Key otomatis dibuat server tiap unlock. Dev dan user tidak perlu
-// setting apa-apa, dan key ini tidak disimpan di loader.
+// The server creates an automatic key for every unlock. The developer
+// and user do not set anything, and the key is not stored in the loader.
 export function createAutoKeyId() {
   return "auto-" + inviteId(12);
 }
@@ -144,8 +148,8 @@ function signUnlockToken(loader, expiry, bucket, keyId, tokenId) {
     .digest("base64url");
 }
 
-// Token unlock keluar otomatis dari server. Hidup 60 detik,
-// kunci tanda tangannya ganti tiap menit, dan tokennya beda tiap unlock.
+// The unlock token comes from the server automatically. It lives for
+// 60 seconds, its signing key changes every minute, and every token is different.
 export function createUnlockToken(loader, autoKeyId, ttlSeconds = 60) {
   const now = Math.floor(Date.now() / 1000);
   const expiry = now + ttlSeconds;
@@ -193,8 +197,8 @@ export function verifyUnlockToken(loader, token) {
   return { expiry, bucket, keyId, tokenId };
 }
 
-// Satu token boleh ambil ciphertext sekali dan kunci decrypt sekali.
-// Purpose-nya dipisah biar dua langkah itu nggak saling makan.
+// One token can fetch the ciphertext once and the decrypt key once.
+// The purposes are separated so the two steps do not consume each other.
 export function unlockTokenUseKey(loader, token, purpose) {
   if (!verifyUnlockToken(loader, token)) return null;
   return createHash("sha256")
@@ -202,8 +206,8 @@ export function unlockTokenUseKey(loader, token, purpose) {
     .digest("hex");
 }
 
-// Kunci decrypt beda tiap menit dan beda tiap unlock, karena diikat ke
-// bucket menit, sesi otomatis, dan tokenId. Kunci ini nggak nempel di proA.
+// The decrypt key is different every minute and every unlock because it is
+// bound to the minute bucket, automatic session, and tokenId.
 export function minuteKeyForUnlock(loader, parsedToken) {
   return createHmac("sha256", protectionSecret())
     .update(
@@ -229,8 +233,8 @@ function watermarkMark(keyId) {
     .replaceAll("1", "\u200c");
 }
 
-// Watermark per sesi unlock otomatis. Ada yang kelihatan biar gampang cek,
-// ada juga mark tidak kelihatan di comment buat dump mentah.
+// Watermark for every automatic unlock session. One mark is visible for
+// checking, and one invisible mark sits in a comment for raw dumps.
 export function watermarkSource(source, keyId) {
   const mark = watermarkMark(keyId);
   const header = "-- luau-pro session " + keyId + "\n--" + mark + "\n";
@@ -269,10 +273,20 @@ export function encryptSource(source, minuteKeyHex) {
   ).toString("base64");
 }
 
-// proA.lua tidak bawa token dan tidak bawa kunci decrypt.
-// Dia minta key otomatis ke server, ambil ciphertext,
-// minta kunci menit ini, decrypt, terus run. User tidak setting key.
+// proA.lua does not carry the token or decrypt key. It asks the server
+// for an automatic key, fetches the ciphertext, asks for this minute key,
+// decrypts, then runs. The user does not set a key.
 export function proASource(loader) {
+  const placeIds = Array.isArray(loader.placeIds) ? loader.placeIds : [];
+  const supportedPlaces = placeIds
+    .filter((placeId) => /^\d+$/.test(String(placeId)))
+    .map((placeId) => "[" + String(placeId) + "] = true")
+    .join(", ");
+  const fallbackType = ["kick", "notif", "print", "warn"].includes(loader.fallbackType)
+    ? loader.fallbackType
+    : "kick";
+  const fallbackText = String(loader.fallbackText || "This game is not supported.");
+
   return `-- proA.lua
 -- proId: ${loader.proId}
 local PRO_ID = "${loader.proId}"
@@ -288,6 +302,32 @@ end
 
 if typeof(loadstring) ~= "function" then
     fail("loadstring is not available")
+end
+
+local SUPPORTED_PLACE_IDS = { ${supportedPlaces} }
+local FALLBACK_TYPE = ${JSON.stringify(fallbackType)}
+local FALLBACK_TEXT = ${JSON.stringify(fallbackText)}
+
+if next(SUPPORTED_PLACE_IDS) ~= nil and not SUPPORTED_PLACE_IDS[game.PlaceId] then
+    if FALLBACK_TYPE == "kick" then
+        local player = game:GetService("Players").LocalPlayer
+        if player then
+            player:Kick("luau pro fallback\\n" .. FALLBACK_TEXT)
+        end
+    elseif FALLBACK_TYPE == "notif" then
+        pcall(function()
+            game:GetService("StarterGui"):SetCore("SendNotification", {
+                Title = "luau pro fallback",
+                Text = FALLBACK_TEXT,
+                Duration = 5,
+            })
+        end)
+    elseif FALLBACK_TYPE == "print" then
+        print(FALLBACK_TEXT)
+    elseif FALLBACK_TYPE == "warn" then
+        warn(FALLBACK_TEXT)
+    end
+    return
 end
 
 local function urlEncode(value)
@@ -328,7 +368,7 @@ local function unlock(action, token)
     end
 
     if type(response) ~= "string" or response == "" then
-        fail("unlock server tidak bisa dihubungi")
+        fail("could not reach the unlock server")
     end
 
     local lines = {}
@@ -337,7 +377,7 @@ local function unlock(action, token)
     end
 
     if lines[1] ~= "OK" then
-        fail(lines[2] or "unlock ditolak")
+        fail(lines[2] or "unlock was rejected")
     end
 
     return lines
@@ -347,7 +387,7 @@ local start = unlock("start")
 local token = start[2]
 local mainUrl = start[3]
 if not token or not mainUrl then
-    fail("unlock response rusak")
+    fail("unlock response is broken")
 end
 
 local okCipher, ciphertext = pcall(function()
@@ -355,13 +395,13 @@ local okCipher, ciphertext = pcall(function()
 end)
 if not okCipher or type(ciphertext) ~= "string" or ciphertext == ""
     or ciphertext:find("PROTECTION_BLOCKED", 1, true) then
-    fail("main terenkripsi tidak bisa diambil")
+    fail("could not fetch the encrypted main")
 end
 
 local keyLines = unlock("key", token)
 local minuteKeyHex = keyLines[2]
 if not minuteKeyHex then
-    fail("kunci menit ini tidak dikasih server")
+    fail("the server did not send this minute key")
 end
 
 local b64chars = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/"
@@ -382,7 +422,7 @@ local function base64Decode(data)
         end
         local value = b64lookup[char]
         if value == nil then
-            fail("ciphertext rusak")
+            fail("ciphertext is broken")
         end
         buffer = buffer * 64 + value
         bits = bits + 6
@@ -430,7 +470,7 @@ local function rc4Decrypt(data, key)
         end
     end
     if #chunk > 0 then
-        out[#out + 1] = string.char(table.unpack(chunk))
+        out[#chunk + 1] = string.char(table.unpack(chunk))
     end
     return table.concat(out)
 end
