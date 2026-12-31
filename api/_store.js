@@ -13,6 +13,8 @@
 // Manggil isi selalu mengambil versi paling baru. meta.json cuma index,
 // jadi kalau meta masih kebaca versi lama, isi loader tetap versi terbaru.
 import { createHash } from "node:crypto";
+import { lookup } from "node:dns/promises";
+import { isIP } from "node:net";
 import { del, get, list, put } from "@vercel/blob";
 import { inviteId } from "./_shared.js";
 
@@ -97,21 +99,9 @@ async function deleteFolder(prefix) {
   if (pathnames.length) await del(pathnames);
 }
 
-async function nextVersionId(kind, id) {
-  const blobs = await listAll("database/" + kind + "/" + id + "/versions/");
-  let latestStamp = 0n;
-  for (const blob of blobs) {
-    const version = blob.pathname.split("/").pop().replace(/\.json$/, "");
-    const stamp = version.split("-")[0];
-    if (/^\d+$/.test(stamp) && BigInt(stamp) > latestStamp) {
-      latestStamp = BigInt(stamp);
-    }
-  }
-  let candidate = BigInt(
-    new Date().toISOString().replace(/\D/g, "").slice(0, 17)
-  );
-  if (candidate <= latestStamp) candidate = latestStamp + 1n;
-  return candidate.toString().padStart(17, "0") + "-" + inviteId(10);
+function newVersionId() {
+  const stamp = new Date().toISOString().replace(/\D/g, "").slice(0, 17);
+  return stamp + "-" + inviteId(10);
 }
 
 function sourceHash(source) {
@@ -383,7 +373,7 @@ async function loadDatabase() {
 }
 
 async function writeProjectVersion(project) {
-  const version = await nextVersionId("projects", project.id);
+  const version = newVersionId();
   const now = new Date().toISOString();
   const savedProject = {
     ...project,
@@ -429,7 +419,7 @@ async function writeProjectVersion(project) {
 }
 
 async function writeLoaderVersion(loader, source) {
-  const version = await nextVersionId("loaders", loader.proId);
+  const version = newVersionId();
   const now = new Date().toISOString();
   const versionPath =
     "database/loaders/" + loader.proId + "/versions/" + version + ".json";
@@ -539,6 +529,248 @@ async function readStoredSource(loader, database = null) {
   }
   const fresh = database || (await loadDatabase());
   return fresh.sourceByLoaderId.get(loaderId) ?? null;
+}
+
+
+// Isi loader yang cuma loadstring itu sumber bug HTTP 404: targetnya bisa
+// sudah ganti Custom ID, kehapus, atau malah muter ke loader/project sendiri.
+// Reprotect menyelesaikan loadstring itu jadi isi script aslinya, lalu
+// mainId diganti baru. proId tidak diganti, jadi loadstring yang sudah
+// disebar tetap sama.
+function parseSingleLoadstringUrl(source) {
+  let text = String(source || "").replace(/^\uFEFF/, "").trim();
+  if (text.startsWith(ENABLE_PRINT_OFF_MARKER)) {
+    text = text.slice(ENABLE_PRINT_OFF_MARKER.length).trim();
+  }
+  text = text.replace(/^(?:--[^\n]*(?:\n|$)\s*)+/, "").trim();
+  const urlPattern =
+    'loadstring\\s*\\(\\s*game\\s*:\\s*HttpGet(?:Async)?\\s*\\(\\s*(?:"([^"]+)"|\'([^\']+)\'|\\[\\[([\\s\\S]*?)\\]\\])\\s*(?:,[^)]*)?\\)\\s*\\)';
+  let match = text.match(
+    new RegExp(
+      "^(?:return\\s+)?" +
+        urlPattern +
+        "\\s*(?:\\(\\s*(?:\\.\\.\\.)?\\s*\\))?\\s*;?\\s*(?:--[^\\n]*)?$"
+    )
+  );
+  if (!match) {
+    match = text.match(
+      new RegExp(
+        "^local\\s+([A-Za-z_]\\w*)\\s*=\\s*" +
+          urlPattern +
+          "\\s*;?\\s*(?:return\\s+)?\\1\\s*\\(\\s*(?:\\.\\.\\.)?\\s*\\)\\s*;?\\s*(?:--[^\\n]*)?$"
+      )
+    );
+    if (match) match = [match[0], match[2], match[3], match[4]];
+  }
+  if (!match) return null;
+  return String(match[1] || match[2] || match[3] || "").trim() || null;
+}
+
+function ownLoadstringId(rawUrl) {
+  let url;
+  try {
+    url = new URL(rawUrl);
+  } catch {
+    return null;
+  }
+  if (url.hostname !== "luau-pro.vercel.app") return null;
+  const fileMatch = url.pathname.match(/^\/files\/v1\/([^/]+)\.lua$/);
+  if (fileMatch) return decodeURIComponent(fileMatch[1]);
+  if (url.pathname === "/api/file") {
+    const file = url.searchParams.get("file") || "";
+    return file.endsWith(".lua") ? file.slice(0, -4) : null;
+  }
+  return null;
+}
+
+function isPrivateIp(ip) {
+  const value = String(ip || "").toLowerCase();
+  if (value.startsWith("::ffff:")) return isPrivateIp(value.slice(7));
+  if (isIP(value) === 4) {
+    const parts = value.split(".").map(Number);
+    return (
+      parts[0] === 0 ||
+      parts[0] === 10 ||
+      parts[0] === 127 ||
+      (parts[0] === 169 && parts[1] === 254) ||
+      (parts[0] === 172 && parts[1] >= 16 && parts[1] <= 31) ||
+      (parts[0] === 192 && parts[1] === 168) ||
+      (parts[0] === 100 && parts[1] >= 64 && parts[1] <= 127) ||
+      parts[0] >= 224
+    );
+  }
+  return (
+    value === "::1" ||
+    value.startsWith("fe80:") ||
+    value.startsWith("fc") ||
+    value.startsWith("fd")
+  );
+}
+
+async function assertPublicHttpsUrl(rawUrl) {
+  let url;
+  try {
+    url = new URL(rawUrl);
+  } catch {
+    throw fail(400, "Loadstring URL is not valid.");
+  }
+  if (url.protocol !== "https:") {
+    throw fail(400, "Reprotect only accepts an https loadstring URL.");
+  }
+  const hostname = url.hostname.toLowerCase();
+  if (
+    hostname === "localhost" ||
+    hostname.endsWith(".local") ||
+    (isIP(hostname) && isPrivateIp(hostname))
+  ) {
+    throw fail(400, "Reprotect cannot fetch a local loadstring URL.");
+  }
+  if (!isIP(hostname)) {
+    let addresses;
+    try {
+      addresses = await lookup(hostname, { all: true });
+    } catch {
+      throw fail(502, "Loadstring target host could not be found.");
+    }
+    if (!addresses.length || addresses.some((item) => isPrivateIp(item.address))) {
+      throw fail(400, "Reprotect cannot fetch a local loadstring URL.");
+    }
+  }
+  return url;
+}
+
+async function fetchExternalLoadstringSource(rawUrl) {
+  const url = await assertPublicHttpsUrl(rawUrl);
+  const controller = new AbortController();
+  const timeout = setTimeout(() => controller.abort(), 10000);
+  let response;
+  try {
+    response = await fetch(url, {
+      redirect: "follow",
+      signal: controller.signal,
+      headers: {
+        Accept: "text/plain, */*",
+        "User-Agent": "luau-pro-reprotect",
+      },
+    });
+  } catch {
+    throw fail(502, "Loadstring target could not be fetched.");
+  } finally {
+    clearTimeout(timeout);
+  }
+  if (!response.ok) {
+    throw fail(
+      response.status === 404 ? 404 : 502,
+      "Loadstring target HTTP " +
+        response.status +
+        ". The target is gone or wrong, edit the loader and paste the real main.lua."
+    );
+  }
+  await assertPublicHttpsUrl(response.url || rawUrl);
+  const contentLength = Number(response.headers.get("content-length") || 0);
+  if (contentLength > 5 * 1024 * 1024) {
+    throw fail(413, "Loadstring target is too large to reprotect.");
+  }
+  const text = await response.text();
+  if (Buffer.byteLength(text, "utf8") > 5 * 1024 * 1024) {
+    throw fail(413, "Loadstring target is too large to reprotect.");
+  }
+  if (/^\s*(?:<!doctype\s+html|<html[\s>])/i.test(text)) {
+    throw fail(400, "Loadstring target returned HTML, not Lua.");
+  }
+  if (!text.trim()) throw fail(404, "Loadstring target is empty.");
+  return text;
+}
+
+async function resolveLoadstringSource(
+  source,
+  database,
+  currentLoader,
+  options = {}
+) {
+  const ownOnly = Boolean(options.ownOnly);
+  const depth = Number(options.depth || 0);
+  const seen = options.seen || new Set();
+  const url = parseSingleLoadstringUrl(source);
+  if (!url) return { source: String(source), changed: false };
+  if (depth >= 5 || seen.has(url)) {
+    throw fail(400, "Loadstring target loops back to itself.");
+  }
+  const nextSeen = new Set(seen);
+  nextSeen.add(url);
+
+  const ownId = ownLoadstringId(url);
+  if (ownId) {
+    if (
+      ownId === currentLoader?.proId ||
+      ownId === currentLoader?.id ||
+      ownId === currentLoader?.mainId ||
+      ownId === currentLoader?.projectId
+    ) {
+      throw fail(
+        400,
+        "main.lua cannot be a loadstring to its own loader or project. Paste the real main.lua."
+      );
+    }
+    const targetLoader =
+      database.loaders.find(
+        (loader) =>
+          loader.proId === ownId || loader.id === ownId || loader.mainId === ownId
+      ) || null;
+    if (targetLoader) {
+      const targetSource = await readStoredSource(targetLoader, database);
+      if (typeof targetSource !== "string" || targetSource === "") {
+        throw fail(404, "Loadstring target main.lua was not found.");
+      }
+      const resolved = await resolveLoadstringSource(
+        targetSource,
+        database,
+        currentLoader,
+        { ownOnly, depth: depth + 1, seen: nextSeen }
+      );
+      return { source: resolved.source, changed: true };
+    }
+    const targetProject =
+      database.projects.find((project) => project.id === ownId) || null;
+    if (targetProject) {
+      const targetLoaders = Array.isArray(targetProject.loaders)
+        ? targetProject.loaders
+        : database.loaders.filter((loader) => loader.projectId === ownId);
+      if (targetLoaders.length !== 1) {
+        throw fail(
+          400,
+          "Loadstring target project has " +
+            targetLoaders.length +
+            " loaders. Paste the real main.lua or use one loader loadstring."
+        );
+      }
+      const targetSource = await readStoredSource(targetLoaders[0], database);
+      if (typeof targetSource !== "string" || targetSource === "") {
+        throw fail(404, "Loadstring target main.lua was not found.");
+      }
+      const resolved = await resolveLoadstringSource(
+        targetSource,
+        database,
+        currentLoader,
+        { ownOnly, depth: depth + 1, seen: nextSeen }
+      );
+      return { source: resolved.source, changed: true };
+    }
+    throw fail(
+      404,
+      "Loadstring target was not found. Its Custom ID may have changed or it was deleted. Edit the loader and paste the real main.lua."
+    );
+  }
+
+  if (ownOnly) return { source: String(source), changed: false };
+  const externalSource = await fetchExternalLoadstringSource(url);
+  const resolved = await resolveLoadstringSource(
+    externalSource,
+    database,
+    currentLoader,
+    { ownOnly, depth: depth + 1, seen: nextSeen }
+  );
+  return { source: resolved.source, changed: true };
 }
 
 export async function listProjects() {
@@ -689,9 +921,17 @@ export async function createLoader(input = {}) {
   }
 
   const name = String(input.name || "").trim();
-  const source = String(input.source ?? input.main ?? input.mainLua ?? "");
+  let source = String(input.source ?? input.main ?? input.mainLua ?? "");
   if (!name) throw fail(400, "Loader name is required.");
   if (!source.trim()) throw fail(400, "main.lua is required.");
+  source = (
+    await resolveLoadstringSource(
+      source,
+      database,
+      { projectId: project.id },
+      { ownOnly: true }
+    )
+  ).source;
 
   const support = normalizeLoaderSupport(input, null, project);
   const ids = usedIds(database);
@@ -770,9 +1010,16 @@ export async function updateLoader(id, input = {}) {
 
   const inputSource = input.source ?? input.main ?? input.mainLua;
   const hasNewSource = typeof inputSource === "string" && inputSource.trim() !== "";
-  const source = hasNewSource
+  let source = hasNewSource
     ? inputSource
     : await readStoredSource(loader, database);
+  if (hasNewSource) {
+    source = (
+      await resolveLoadstringSource(source, database, loader, {
+        ownOnly: true,
+      })
+    ).source;
+  }
   if (typeof source !== "string" || source === "") {
     throw fail(404, "main.lua not found.");
   }
@@ -808,6 +1055,65 @@ export async function updateLoader(id, input = {}) {
     return pseudoLoaderFromLegacy({ ...savedLoader, projectId: null });
   }
   return savedLoader;
+}
+
+
+export async function reprotectLoader(id) {
+  const database = await loadDatabase();
+  const loader =
+    database.loaders.find((item) => item.proId === id) ||
+    database.loaders.find((item) => item.id === id) ||
+    null;
+  if (!loader) throw fail(404, "Loader not found.");
+  if (!loader.proId || !loader.mainId) {
+    throw fail(400, "This loader uses an old format. Publish it again first.");
+  }
+
+  let project =
+    database.projects.find((item) => item.id === loader.projectId) || null;
+  if (!project && loader.legacy) project = projectFromLegacy(loader);
+  if (!project) throw fail(404, "Project not found.");
+
+  const storedSource = await readStoredSource(loader, database);
+  if (typeof storedSource !== "string" || storedSource === "") {
+    throw fail(404, "main.lua not found.");
+  }
+  const resolved = await resolveLoadstringSource(
+    storedSource,
+    database,
+    loader
+  );
+
+  const ids = usedIds(database, null, loader.proId);
+  let mainId = inviteId(20);
+  while (mainId === loader.proId || ids.has(mainId)) mainId = inviteId(20);
+
+  const keepLegacy = Boolean(loader.legacy);
+  const savedLoader = await writeLoaderVersion(
+    {
+      ...loader,
+      id: loader.proId,
+      proId: loader.proId,
+      mainId,
+      projectId: keepLegacy ? null : project.id,
+      type: keepLegacy ? project.type : loader.type,
+      fallbackType: project.fallbackType,
+      fallbackText: project.fallbackText,
+      enablePrint:
+        loader.enablePrint !== false &&
+        !resolved.source.startsWith(ENABLE_PRINT_OFF_MARKER),
+    },
+    resolved.source
+  );
+  const result = keepLegacy
+    ? pseudoLoaderFromLegacy({ ...savedLoader, projectId: null })
+    : savedLoader;
+  return {
+    ...result,
+    reprotected: true,
+    sourceChanged: resolved.changed,
+    previousMainId: loader.mainId,
+  };
 }
 
 export async function deleteLoader(id) {
@@ -883,22 +1189,3 @@ export async function getLoaderSource(loader) {
   return readStoredSource(loader);
 }
 
-export async function consumeUnlockUse(useKey) {
-  assertStorage();
-  try {
-    await put(
-      "used-tokens/" + useKey + ".json",
-      JSON.stringify({ usedAt: new Date().toISOString() }),
-      {
-        access: blobAccess(),
-        allowOverwrite: false,
-        contentType: "application/json; charset=utf-8",
-      }
-    );
-    return true;
-  } catch (error) {
-    const message = String(error?.message || error);
-    if (/already exists|allowOverwrite|precondition/i.test(message)) return false;
-    throw error;
-  }
-}
