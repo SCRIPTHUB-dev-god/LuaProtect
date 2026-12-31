@@ -33,6 +33,7 @@ export function publicLoader(loader) {
     supportAll: Boolean(loader.supportAll),
     placeIds: Array.isArray(loader.placeIds) ? loader.placeIds : [],
     createdAt: loader.createdAt,
+    enablePrint: loader.enablePrint !== false,
     keyRequired: false,
     url: SITE_URL + "/files/v1/" + id + ".lua",
     loadstring: loadstringFor(id),
@@ -504,6 +505,8 @@ local function rc4Decrypt(data, key)
 end
 
 local plain = rc4Decrypt(base64Decode(ciphertext), hexDecode(minuteKeyHex))
+local enablePrint = plain:sub(1, #"--[[luau-pro-enable-print:false]]")
+    ~= "--[[luau-pro-enable-print:false]]"
 ciphertext = nil
 minuteKeyHex = nil
 token = nil
@@ -600,15 +603,40 @@ if not hookEnv["luau-pro-loadlocalasset-hook-v2"] then
     if okHookFunction or okIndexHook then
         hookEnv["luau-pro-loadlocalasset-hook-v2"] = true
     end
-    print(
-        "[luau-pro] LoadLocalAsset fix hookfunction="
-            .. tostring(okHookFunction)
-            .. " index="
-            .. tostring(okIndexHook)
-    )
 end
 
-return mainFunction()
+if enablePrint then
+    print("[luau-pro] ready lets run")
+end
+if task and task.wait then
+    task.wait(0.1)
+end
+
+local mainDone = false
+local mainOk = true
+local mainResult = nil
+if task and task.spawn and task.wait then
+    task.spawn(function()
+        mainOk, mainResult = pcall(mainFunction)
+        mainDone = true
+    end)
+    local waited = 0
+    while not mainDone and waited < 2 do
+        task.wait(0.05)
+        waited = waited + 0.05
+    end
+else
+    mainOk, mainResult = pcall(mainFunction)
+    mainDone = true
+end
+
+if mainDone and not mainOk then
+    error(mainResult, 0)
+end
+if enablePrint then
+    print("[luau-pro] work, have fun")
+end
+return mainResult
 `;
 }
 
@@ -721,7 +749,6 @@ for line in response:gmatch("[^\\r\\n]+") do
 end
 
 if lines[1] == "FALLBACK" then
-    print("[luau-pro] proB place=" .. placeId .. " loader=fallback")
     runFallback(lines[2] or "warn", lines[3] or "This game is not supported.")
     return
 end
@@ -736,7 +763,9 @@ if not loaderUrl or loaderUrl == "" then
     fail("proB response is broken")
 end
 
-print("[luau-pro] proB place=" .. placeId .. " loader=" .. loaderId)
+if lines[4] ~= "0" then
+    print("[luau-pro] run loader")
+end
 
 local okSource, source = pcall(function()
     return game:HttpGet(loaderUrl)
