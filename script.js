@@ -1010,7 +1010,25 @@ async function saveLoaderItem() {
         ...support,
       }),
     });
-    await readJson(response);
+    const savedData = await readJson(response);
+    const savedLoaderId =
+      savedData.loader?.id || savedData.id || editingLoaderId || "";
+    if (savedLoaderId) {
+      const verifyResponse = await fetch(
+        "/api/loader-source?id=" +
+          encodeURIComponent(savedLoaderId) +
+          "&t=" +
+          Date.now()
+      );
+      const verifyData = await readJson(verifyResponse);
+      if (verifyData.source !== cleanSource) {
+        editingLoaderId = savedLoaderId;
+        editingLoaderSourceLoaded = true;
+        throw new Error(
+          "Save verification failed. main.lua in database is different, try Save again."
+        );
+      }
+    }
     closeLoaderPage();
     await loadProjects();
     if (allLoaderPage && !allLoaderPage.hidden) renderAllLoaders();
