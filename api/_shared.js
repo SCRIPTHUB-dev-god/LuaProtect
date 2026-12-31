@@ -505,8 +505,12 @@ local function rc4Decrypt(data, key)
 end
 
 local plain = rc4Decrypt(base64Decode(ciphertext), hexDecode(minuteKeyHex))
-local enablePrint = plain:sub(1, #"--[[luau-pro-enable-print:false]]")
-    ~= "--[[luau-pro-enable-print:false]]"
+local enablePrint = ${loader.enablePrint === false ? "false" : "true"}
+    and plain:sub(1, 1000):find(
+        "--[[luau-pro-enable-print:false]]",
+        1,
+        true
+    ) == nil
 ciphertext = nil
 minuteKeyHex = nil
 token = nil
@@ -515,6 +519,33 @@ local mainFunction, loadError = loadstring(plain, "main.lua")
 plain = nil
 if not mainFunction then
     fail(loadError)
+end
+
+if type(getfenv) == "function" then
+    pcall(function()
+        local mainEnv = getfenv(mainFunction)
+        if type(mainEnv) == "table" then
+            if type(mainEnv.loadstring) ~= "function" then
+                mainEnv.loadstring = loadstring
+            end
+            if mainEnv.game == nil then
+                mainEnv.game = game
+            end
+            if type(mainEnv.print) ~= "function" then
+                mainEnv.print = print
+            end
+            if type(mainEnv.warn) ~= "function" then
+                mainEnv.warn = warn
+            end
+            if mainEnv.task == nil then
+                mainEnv.task = task
+            end
+            if type(mainEnv.getgenv) ~= "function"
+                and type(getgenv) == "function" then
+                mainEnv.getgenv = getgenv
+            end
+        end
+    end)
 end
 
 local function loadLocalAssetFallback(selfOrAsset, asset)
@@ -562,9 +593,8 @@ if not hookEnv then
     hookEnv = _G
 end
 
-if not hookEnv["luau-pro-loadlocalasset-hook-v2"] then
+if not hookEnv["luau-pro-loadlocalasset-hook-v3"] then
     local okHookFunction = false
-    local okIndexHook = false
     local okService, insertService = pcall(function()
         return game:GetService("InsertService")
     end)
@@ -581,27 +611,8 @@ if not hookEnv["luau-pro-loadlocalasset-hook-v2"] then
             okHookFunction = okHook
         end
     end
-    if type(hookmetamethod) == "function" then
-        local oldIndex = nil
-        local function indexHook(self, key)
-            if key == "LoadLocalAsset" then
-                local okClass, className = pcall(oldIndex, self, "ClassName")
-                if okClass and className == "InsertService" then
-                    return loadLocalAssetFallback
-                end
-            end
-            return oldIndex(self, key)
-        end
-        local okHook, hookResult = pcall(function()
-            return hookmetamethod(game, "__index", indexHook)
-        end)
-        if okHook and type(hookResult) == "function" then
-            oldIndex = hookResult
-            okIndexHook = true
-        end
-    end
-    if okHookFunction or okIndexHook then
-        hookEnv["luau-pro-loadlocalasset-hook-v2"] = true
+    if okHookFunction then
+        hookEnv["luau-pro-loadlocalasset-hook-v3"] = true
     end
 end
 
@@ -635,6 +646,14 @@ if mainDone and not mainOk then
 end
 if enablePrint then
     print("[luau-pro] work, have fun")
+end
+if task and task.wait then
+    while not mainDone do
+        task.wait(0.05)
+    end
+end
+if not mainOk then
+    error(mainResult, 0)
 end
 return mainResult
 `;
