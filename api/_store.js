@@ -346,3 +346,280 @@ async function splitLegacyProject(legacy) {
   const proId = allocateId(usedIds);
   const mainId = allocateId(usedIds);
   const sourcePath = "loaders/" + proId + "/main-" + mainId + ".lua";
+  const loader = {
+    version: 6,
+    id: proId,
+    proId,
+    mainId,
+    projectId: project.id,
+    name: legacy.name,
+    supportAll: true,
+    placeIds: project.type === "universal" ? [] : [...(project.placeIds || [])],
+    sourcePath,
+    createdAt: legacy.createdAt || new Date().toISOString(),
+  };
+
+  await writeText(sourcePath, source, false);
+  await writeJson("loaders/" + proId + "/meta.json", loader, false);
+  await writeJson("projects/" + project.id + "/meta.json", project, true);
+  await deleteFolder("loaders/" + legacy.proId + "/");
+
+  return { project, loader };
+}
+
+async function ensureProjectRecord(id) {
+  const projectRecords = await listProjectRecords();
+  const project = projectRecords.find((item) => item.id === id);
+  if (project) return { project, migratedLoader: null };
+
+  const loaderRecords = await listLoaderRecords();
+  const legacy = loaderRecords.find(
+    (loader) => !loader.projectId && loader.proId === id
+  );
+  if (!legacy) throw makeError("Project not found.", 404);
+
+  const split = await splitLegacyProject(legacy);
+  return { project: split.project, migratedLoader: split.loader };
+}
+
+export async function getProjectById(id) {
+  const projects = await listProjects();
+  return projects.find((project) => project.id === id) || null;
+}
+
+export async function createProject(input = {}) {
+  const name = String(input.name || "").trim();
+  if (!name) throw makeError("Project name is required.");
+
+  const settings = normalizeProjectSettings(input);
+  const usedIds = await collectUsedIds();
+  const id = allocateId(usedIds);
+  const project = {
+    version: 6,
+    id,
+    name,
+    ...settings,
+    createdAt: new Date().toISOString(),
+  };
+
+  await writeJson("projects/" + id + "/meta.json", project, false);
+  return { ...project, loaders: [] };
+}
+
+export async function updateProject(id, input = {}) {
+  const { project } = await ensureProjectRecord(id);
+
+  const name = input.name === undefined ? project.name : String(input.name).trim();
+  if (!name) throw makeError("Project name is required.");
+
+  const settings = normalizeProjectSettings(input, project);
+  const customId =
+    input.customId === undefined ? "" : String(input.customId).trim();
+  const nextId = customId || id;
+
+  if (customId) {
+    const usedIds = await collectUsedIds();
+    validateCustomId(customId, usedIds, id);
+  }
+
+  const { loaders: _loaders, legacy: _legacy, ...projectMeta } = project;
+  const nextProject = {
+    ...projectMeta,
+    version: 6,
+    id: nextId,
+    name,
+    ...settings,
+  };
+
+  if (nextId !== id) {
+    await writeJson("projects/" + nextId + "/meta.json", nextProject, false);
+
+    const loaderRecords = await listLoaderRecords();
+    for (const loader of loaderRecords) {
+      if (loader.projectId !== id) continue;
+      const { legacy: _loaderLegacy, ...loaderMeta } = loader;
+      await writeJson("loaders/" + loader.proId + "/meta.json", {
+        ...loaderMeta,
+        projectId: nextId,
+      });
+    }
+
+    await deleteFolder("projects/" + id + "/");
+  } else {
+    await writeJson("projects/" + id + "/meta.json", nextProject);
+  }
+
+  // Keep loader game support inside the new project games.
+  const loaderRecords = await listLoaderRecords();
+  for (const loader of loaderRecords) {
+    if (loader.projectId !== nextId) continue;
+    const support = normalizeLoaderSupport(nextProject, {}, loader, {
+      validate: false,
+    });
+    if (
+      support.supportAll !== loader.supportAll ||
+      support.placeIds.join(",") !== (loader.placeIds || []).join(",")
+    ) {
+      const { legacy: _loaderLegacy, ...loaderMeta } = loader;
+      await writeJson("loaders/" + loader.proId + "/meta.json", {
+        ...loaderMeta,
+        ...support,
+      });
+    }
+  }
+
+  return getProjectById(nextId);
+}
+
+export async function deleteProject(id) {
+  const [projectRecords, loaderRecords] = await Promise.all([
+    listProjectRecords(),
+    listLoaderRecords(),
+  ]);
+  const project = projectRecords.find((item) => item.id === id);
+  const legacy = loaderRecords.find(
+    (loader) => !loader.projectId && loader.proId === id
+  );
+  const childLoaders = loaderRecords.filter(
+    (loader) => loader.projectId === id
+  );
+
+  if (!project && !legacy && childLoaders.length === 0) {
+    throw makeError("Project not found.", 404);
+  }
+
+  for (const loader of childLoaders) {
+    await deleteFolder("loaders/" + loader.proId + "/");
+  }
+  if (legacy) await deleteFolder("loaders/" + legacy.proId + "/");
+  if (project) await deleteFolder("projects/" + id + "/");
+
+  return true;
+}
+
+export async function createLoader(input = {}) {
+  const projectId = String(input.projectId || "").trim();
+  if (!projectId) throw makeError("Project is required.");
+
+  const { project } = await ensureProjectRecord(projectId);
+  const name = String(input.name || "").trim();
+  const source = String(input.source || "");
+  if (!name) throw makeError("Loader name is required.");
+  if (!source.trim()) throw makeError("main.lua is required.");
+
+  const support = normalizeLoaderSupport(project, input);
+  const usedIds = await collectUsedIds();
+  const proId = allocateId(usedIds);
+  const mainId = allocateId(usedIds);
+  const sourcePath = "loaders/" + proId + "/main-" + mainId + ".lua";
+  const loader = {
+    version: 6,
+    id: proId,
+    proId,
+    mainId,
+    projectId: project.id,
+    name,
+    ...support,
+    sourcePath,
+    createdAt: new Date().toISOString(),
+  };
+
+  await writeText(sourcePath, source, false);
+  await writeJson("loaders/" + proId + "/meta.json", loader, false);
+  return loader;
+}
+
+export async function updateLoader(id, input = {}) {
+  const loaderRecords = await listLoaderRecords();
+  let loader = loaderRecords.find(
+    (item) => item.proId === id || item.id === id
+  );
+  if (!loader) throw makeError("Loader not found.", 404);
+
+  if (!loader.projectId) {
+    const split = await splitLegacyProject(loader);
+    loader = split.loader;
+  }
+
+  const { project } = await ensureProjectRecord(loader.projectId);
+  const name = input.name === undefined ? loader.name : String(input.name).trim();
+  if (!name) throw makeError("Loader name is required.");
+
+  const supportInputGiven =
+    input.supportAll !== undefined || input.placeIds !== undefined;
+  const support = normalizeLoaderSupport(project, input, loader, {
+    validate: supportInputGiven,
+  });
+
+  const source =
+    typeof input.source === "string" && input.source.trim()
+      ? input.source
+      : null;
+
+  const customId =
+    input.customId === undefined ? "" : String(input.customId).trim();
+  const nextId = customId || loader.proId;
+
+  if (customId) {
+    const usedIds = await collectUsedIds();
+    validateCustomId(customId, usedIds, loader.proId);
+  }
+
+  const { legacy: _legacy, ...loaderMeta } = loader;
+  const nextSourcePath =
+    "loaders/" + nextId + "/main-" + loader.mainId + ".lua";
+  const nextLoader = {
+    ...loaderMeta,
+    version: 6,
+    id: nextId,
+    proId: nextId,
+    projectId: project.id,
+    name,
+    ...support,
+    sourcePath: nextSourcePath,
+  };
+
+  if (nextId !== loader.proId) {
+    const nextSource = source ?? (await readText(loader.sourcePath));
+    if (nextSource === null) throw makeError("main.lua not found.", 404);
+    await writeText(nextSourcePath, nextSource, false);
+    await writeJson("loaders/" + nextId + "/meta.json", nextLoader, false);
+    await deleteFolder("loaders/" + loader.proId + "/");
+  } else {
+    if (source !== null) await writeText(loader.sourcePath, source);
+    await writeJson("loaders/" + loader.proId + "/meta.json", nextLoader);
+  }
+
+  return nextLoader;
+}
+
+export async function deleteLoader(id) {
+  const loaderRecords = await listLoaderRecords();
+  const loader = loaderRecords.find(
+    (item) => item.proId === id || item.id === id
+  );
+  if (!loader) throw makeError("Loader not found.", 404);
+
+  if (!loader.projectId) {
+    const split = await splitLegacyProject(loader);
+    await deleteFolder("loaders/" + split.loader.proId + "/");
+    return true;
+  }
+
+  await deleteFolder("loaders/" + loader.proId + "/");
+  return true;
+}
+
+export async function getLoaderSource(loader) {
+  return readText(loader.sourcePath);
+}
+
+export async function consumeUnlockUse(useKey) {
+  assertStorage();
+  try {
+    await writeText("unlock-uses/" + useKey + ".txt", "used", false);
+    return true;
+  } catch {
+    return false;
+  }
+}
