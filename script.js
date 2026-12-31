@@ -75,11 +75,104 @@ let gameSupport = {
   supportAll: true,
   selected: new Set(),
 };
+let lucideFallbackLoading = false;
+let lucideFallbackFailed = false;
+
+const ICON_FALLBACKS = {
+  menu: "☰",
+  x: "×",
+  plus: "+",
+  copy: "⧉",
+  check: "✓",
+  "trash-2": "🗑",
+  settings: "⚙",
+  fingerprint: "◎",
+  pencil: "✎",
+  layers: "▦",
+  "package-open": "□",
+  "circle-x": "×",
+  search: "⌕",
+  "arrow-right": "→",
+  "shield-check": "✓",
+  "key-round": "⚿",
+  sparkles: "✦",
+  home: "⌂",
+  "layout-dashboard": "▦",
+  folder: "▱",
+  "folder-open": "▱",
+  "file-code": "</>",
+  "file-code-2": "</>",
+  "book-open": "▤",
+  lock: "🔒",
+  "chevron-down": "⌄",
+  save: "✓",
+};
+
+function showElement(element) {
+  if (!element) return;
+  element.hidden = false;
+  element.style.display = "";
+}
+
+function hideElement(element) {
+  if (!element) return;
+  element.hidden = true;
+  element.style.display = "none";
+}
+
+function setElementHidden(element, hidden) {
+  if (hidden) {
+    hideElement(element);
+  } else {
+    showElement(element);
+  }
+}
+
+function on(element, event, handler) {
+  if (element) element.addEventListener(event, handler);
+}
+
+function applyIconFallbacks() {
+  document.querySelectorAll("i[data-lucide]").forEach((icon) => {
+    const fallback = document.createElement("span");
+    fallback.className = "icon-fallback";
+    fallback.textContent = ICON_FALLBACKS[icon.dataset.lucide] || "•";
+    icon.replaceWith(fallback);
+  });
+}
 
 function refreshIcons() {
   if (window.lucide && typeof window.lucide.createIcons === "function") {
     window.lucide.createIcons();
+    return;
   }
+
+  if (lucideFallbackFailed) {
+    applyIconFallbacks();
+    return;
+  }
+
+  if (lucideFallbackLoading) return;
+  lucideFallbackLoading = true;
+
+  const script = document.createElement("script");
+  script.src =
+    "https://cdn.jsdelivr.net/npm/lucide@latest/dist/umd/lucide.min.js";
+  script.onload = () => {
+    lucideFallbackLoading = false;
+    if (window.lucide && typeof window.lucide.createIcons === "function") {
+      window.lucide.createIcons();
+    } else {
+      lucideFallbackFailed = true;
+      applyIconFallbacks();
+    }
+  };
+  script.onerror = () => {
+    lucideFallbackLoading = false;
+    lucideFallbackFailed = true;
+    applyIconFallbacks();
+  };
+  document.head.append(script);
 }
 
 function setButtonContent(button, icon, text) {
@@ -161,7 +254,7 @@ async function writeFetch(url, options = {}) {
 }
 
 function setStatus(message) {
-  statusText.textContent = message || "";
+  if (statusText) statusText.textContent = message || "";
 }
 
 function projectById(id) {
@@ -169,19 +262,25 @@ function projectById(id) {
 }
 
 function openSideMenu() {
-  menuOverlay.hidden = false;
-  sideMenu.inert = false;
-  sideMenu.classList.add("open");
-  sideMenu.setAttribute("aria-hidden", "false");
-  menuButton.setAttribute("aria-expanded", "true");
+  showElement(menuOverlay);
+  if (sideMenu) {
+    sideMenu.inert = false;
+    sideMenu.style.pointerEvents = "auto";
+    sideMenu.classList.add("open");
+    sideMenu.setAttribute("aria-hidden", "false");
+  }
+  if (menuButton) menuButton.setAttribute("aria-expanded", "true");
 }
 
 function closeSideMenu() {
-  sideMenu.classList.remove("open");
-  sideMenu.inert = true;
-  sideMenu.setAttribute("aria-hidden", "true");
-  menuButton.setAttribute("aria-expanded", "false");
-  menuOverlay.hidden = true;
+  if (sideMenu) {
+    sideMenu.classList.remove("open");
+    sideMenu.inert = true;
+    sideMenu.style.pointerEvents = "none";
+    sideMenu.setAttribute("aria-hidden", "true");
+  }
+  if (menuButton) menuButton.setAttribute("aria-expanded", "false");
+  hideElement(menuOverlay);
 }
 
 function setActiveTab(tab) {
@@ -189,7 +288,7 @@ function setActiveTab(tab) {
   activeTab = tab;
 
   for (const [name, view] of Object.entries(tabViews)) {
-    view.hidden = name !== tab;
+    if (view) setElementHidden(view, name !== tab);
   }
 
   sideTabs.forEach((button) => {
@@ -253,13 +352,15 @@ function supportLabel(loader) {
 }
 
 function updateProjectTypeFields() {
+  if (!projectType) return;
   const type = projectType.value;
-  oneGameFields.hidden = type !== "one";
-  multiGameFields.hidden = type !== "multi";
-  fallbackFields.hidden = type === "universal";
+  setElementHidden(oneGameFields, type !== "one");
+  setElementHidden(multiGameFields, type !== "multi");
+  setElementHidden(fallbackFields, type === "universal");
 }
 
 function updateKeylessHint() {
+  if (!keylessToggle || !keylessHint) return;
   keylessHint.textContent = keylessToggle.checked
     ? "Uses the automatic key that changes every minute."
     : "Key system is coming soon. For now this project still uses the automatic key.";
@@ -381,6 +482,7 @@ function collectProjectSettings() {
 }
 
 function updateGameSupportSummary() {
+  if (!gameSupportSummary) return;
   const project = gameSupport.project;
   if (!project || project.type === "universal" || gameSupport.supportAll) {
     gameSupportSummary.textContent = "All games";
@@ -398,6 +500,7 @@ function updateGameSupportSummary() {
 
 function renderGameSupportOptions() {
   const project = gameSupport.project;
+  if (!gameSupportPanel) return;
   gameSupportPanel.replaceChildren();
   if (!project) return;
 
@@ -466,8 +569,10 @@ function setupGameSupport(project, loader = null) {
   } else {
     gameSupport = { project, supportAll: true, selected: new Set(projectPlaceIds) };
   }
-  gameSupportPanel.hidden = true;
-  gameSupportButton.setAttribute("aria-expanded", "false");
+  hideElement(gameSupportPanel);
+  if (gameSupportButton) {
+    gameSupportButton.setAttribute("aria-expanded", "false");
+  }
   renderGameSupportOptions();
 }
 
@@ -487,7 +592,7 @@ function collectGameSupport() {
 
 function closeCardMenus(except = null) {
   for (const menu of cardMenus) {
-    if (menu !== except) menu.hidden = true;
+    if (menu !== except) hideElement(menu);
   }
 }
 
@@ -515,7 +620,7 @@ function createGearMenu(items) {
 
   const cardMenu = document.createElement("div");
   cardMenu.className = "card-menu";
-  cardMenu.hidden = true;
+  hideElement(cardMenu);
   cardMenus.push(cardMenu);
 
   for (const item of items) {
@@ -525,7 +630,7 @@ function createGearMenu(items) {
     setButtonContent(button, item.icon, item.label);
     button.addEventListener("click", (event) => {
       event.stopPropagation();
-      cardMenu.hidden = true;
+      hideElement(cardMenu);
       item.onClick();
     });
     cardMenu.append(button);
@@ -535,7 +640,8 @@ function createGearMenu(items) {
     event.stopPropagation();
     const willOpen = cardMenu.hidden;
     closeCardMenus();
-    cardMenu.hidden = !willOpen;
+    setElementHidden(cardMenu, !willOpen);
+    refreshIcons();
   });
 
   return { gearButton, cardMenu };
@@ -563,6 +669,8 @@ function createCopyDeleteActions(output, onDelete) {
 }
 
 function renderProjects() {
+  if (!searchInput || !loaderList || !emptyState) return;
+
   const query = searchInput.value.trim().toLowerCase();
   const visible = projects.filter((project) => {
     return (
@@ -575,8 +683,8 @@ function renderProjects() {
   });
 
   loaderList.replaceChildren();
-  cardMenus = cardMenus.filter((menu) => allLoaderList.contains(menu));
-  emptyState.hidden = visible.length !== 0;
+  cardMenus = cardMenus.filter((menu) => allLoaderList && allLoaderList.contains(menu));
+  setElementHidden(emptyState, visible.length !== 0);
   emptyState.replaceChildren();
   const emptyIcon = document.createElement("i");
   emptyIcon.setAttribute("data-lucide", "package-open");
@@ -668,13 +776,15 @@ function renderProjects() {
 }
 
 function renderAllLoaders() {
+  if (!allLoaderList || !allLoaderEmpty || !allLoaderSubtitle) return;
+
   const project = projectById(allLoaderProjectId);
   allLoaderList.replaceChildren();
-  cardMenus = cardMenus.filter((menu) => loaderList.contains(menu));
+  cardMenus = cardMenus.filter((menu) => loaderList && loaderList.contains(menu));
 
   if (!project) {
     allLoaderSubtitle.textContent = "Project not found.";
-    allLoaderEmpty.hidden = false;
+    showElement(allLoaderEmpty);
     allLoaderEmpty.textContent = "Project not found.";
     return;
   }
@@ -682,7 +792,7 @@ function renderAllLoaders() {
   const loaders = Array.isArray(project.loaders) ? project.loaders : [];
   allLoaderSubtitle.textContent =
     project.name + " - " + loaders.length + (loaders.length === 1 ? " loader" : " loaders");
-  allLoaderEmpty.hidden = loaders.length !== 0;
+  setElementHidden(allLoaderEmpty, loaders.length !== 0);
   allLoaderEmpty.replaceChildren();
   const emptyIcon = document.createElement("i");
   emptyIcon.setAttribute("data-lucide", "package-open");
@@ -775,7 +885,7 @@ function openCreateProject() {
   projectName.value = "";
   resetProjectSettings();
   setButtonContent(publishButton, "plus", "Create");
-  buildPage.hidden = false;
+  showElement(buildPage);
   buildError.textContent = "";
   refreshIcons();
   projectName.focus();
@@ -788,7 +898,7 @@ function openEditProject(project) {
   projectName.value = project.name;
   fillProjectSettings(project);
   setButtonContent(publishButton, "save", "Save");
-  buildPage.hidden = false;
+  showElement(buildPage);
   buildError.textContent = "";
   refreshIcons();
   projectName.focus();
@@ -800,7 +910,7 @@ function closeProjectPage() {
   buildDescription.textContent = "Add a project name, choose a type, then set Keyless.";
   resetProjectSettings();
   setButtonContent(publishButton, "plus", "Create");
-  buildPage.hidden = true;
+  hideElement(buildPage);
   buildError.textContent = "";
 }
 
@@ -815,7 +925,7 @@ function openCreateLoader(project) {
   loaderMainSource.placeholder = "-- main.lua";
   setupGameSupport(project);
   setButtonContent(saveLoader, "plus", "Create Loader");
-  loaderPage.hidden = false;
+  showElement(loaderPage);
   loaderError.textContent = "";
   refreshIcons();
   loaderName.focus();
@@ -832,29 +942,29 @@ function openEditLoader(project, loader) {
   loaderMainSource.placeholder = "Paste the new main.lua here";
   setupGameSupport(project, loader);
   setButtonContent(saveLoader, "save", "Save");
-  loaderPage.hidden = false;
+  showElement(loaderPage);
   loaderError.textContent = "";
   refreshIcons();
   loaderName.focus();
 }
 
 function closeLoaderPage() {
-  loaderPage.hidden = true;
+  hideElement(loaderPage);
   loaderProjectId = null;
   editingLoaderId = null;
   loaderError.textContent = "";
-  gameSupportPanel.hidden = true;
+  hideElement(gameSupportPanel);
 }
 
 function openAllLoader(project) {
   allLoaderProjectId = project.id;
-  allLoaderPage.hidden = false;
+  showElement(allLoaderPage);
   renderAllLoaders();
   refreshIcons();
 }
 
 function closeAllLoader() {
-  allLoaderPage.hidden = true;
+  hideElement(allLoaderPage);
   allLoaderProjectId = null;
 }
 
@@ -866,14 +976,14 @@ function openCustomId(kind, item, project = null) {
       : "This loader ID appears in the loader loadstring.";
   customIdInput.value = item.id;
   customIdError.textContent = "";
-  customIdPage.hidden = false;
+  showElement(customIdPage);
   refreshIcons();
   customIdInput.focus();
   customIdInput.select();
 }
 
 function closeCustomId() {
-  customIdPage.hidden = true;
+  hideElement(customIdPage);
   customIdTarget = null;
   customIdError.textContent = "";
 }
@@ -910,7 +1020,7 @@ async function saveCustomIdItem() {
     }
     closeCustomId();
     await loadProjects();
-    if (!allLoaderPage.hidden) renderAllLoaders();
+    if (allLoaderPage && !allLoaderPage.hidden) renderAllLoaders();
     setStatus("Custom ID saved.");
   } catch (error) {
     customIdError.textContent = error.message;
@@ -961,7 +1071,7 @@ async function publishProject() {
     projectName.value = "";
     closeProjectPage();
     await loadProjects();
-    if (!allLoaderPage.hidden) renderAllLoaders();
+    if (allLoaderPage && !allLoaderPage.hidden) renderAllLoaders();
     setStatus(
       collected.convertedToUniversal
         ? "Multi Game had no Place ID, so the project was saved as Universal."
@@ -1003,7 +1113,7 @@ async function saveLoaderItem() {
     support = collectGameSupport();
   } catch (error) {
     loaderError.textContent = error.message;
-    gameSupportPanel.hidden = false;
+    showElement(gameSupportPanel);
     return;
   }
 
@@ -1032,7 +1142,7 @@ async function saveLoaderItem() {
     await readJson(response);
     closeLoaderPage();
     await loadProjects();
-    if (!allLoaderPage.hidden) renderAllLoaders();
+    if (allLoaderPage && !allLoaderPage.hidden) renderAllLoaders();
     setStatus(wasEditing ? "Loader updated." : "Loader created.");
   } catch (error) {
     loaderError.textContent = error.message;
@@ -1047,35 +1157,35 @@ async function saveLoaderItem() {
   }
 }
 
-searchInput.addEventListener("input", renderProjects);
-addButton.addEventListener("click", openCreateProject);
-cancelBuild.addEventListener("click", closeProjectPage);
-publishButton.addEventListener("click", publishProject);
-projectType.addEventListener("change", updateProjectTypeFields);
-keylessToggle.addEventListener("change", updateKeylessHint);
-newPlaceButton.addEventListener("click", () => {
+on(searchInput, "input", renderProjects);
+on(addButton, "click", openCreateProject);
+on(cancelBuild, "click", closeProjectPage);
+on(publishButton, "click", publishProject);
+on(projectType, "change", updateProjectTypeFields);
+on(keylessToggle, "change", updateKeylessHint);
+on(newPlaceButton, "click", () => {
   const input = createMultiPlaceRow();
   input.focus();
 });
-cancelLoader.addEventListener("click", closeLoaderPage);
-saveLoader.addEventListener("click", saveLoaderItem);
-gameSupportButton.addEventListener("click", (event) => {
+on(cancelLoader, "click", closeLoaderPage);
+on(saveLoader, "click", saveLoaderItem);
+on(gameSupportButton, "click", (event) => {
   event.stopPropagation();
-  gameSupportPanel.hidden = !gameSupportPanel.hidden;
-  gameSupportButton.setAttribute(
-    "aria-expanded",
-    gameSupportPanel.hidden ? "false" : "true"
-  );
+  if (!gameSupportPanel) return;
+  const willOpen = gameSupportPanel.hidden;
+  setElementHidden(gameSupportPanel, !willOpen);
+  gameSupportButton.setAttribute("aria-expanded", willOpen ? "true" : "false");
+  refreshIcons();
 });
-supportDropdown.addEventListener("click", (event) => event.stopPropagation());
-closeAllLoader.addEventListener("click", closeAllLoader);
-closeAllLoaderTop.addEventListener("click", closeAllLoader);
-cancelCustomId.addEventListener("click", closeCustomId);
-saveCustomId.addEventListener("click", saveCustomIdItem);
-menuButton.addEventListener("click", openSideMenu);
-closeMenuButton.addEventListener("click", closeSideMenu);
-menuOverlay.addEventListener("click", closeSideMenu);
-getStartedButton.addEventListener("click", () => {
+on(supportDropdown, "click", (event) => event.stopPropagation());
+on(closeAllLoader, "click", closeAllLoader);
+on(closeAllLoaderTop, "click", closeAllLoader);
+on(cancelCustomId, "click", closeCustomId);
+on(saveCustomId, "click", saveCustomIdItem);
+on(menuButton, "click", openSideMenu);
+on(closeMenuButton, "click", closeSideMenu);
+on(menuOverlay, "click", closeSideMenu);
+on(getStartedButton, "click", () => {
   setActiveTab("project");
   window.scrollTo({ top: 0, behavior: "smooth" });
 });
@@ -1087,13 +1197,24 @@ sideTabs.forEach((button) => {
 });
 document.addEventListener("click", () => {
   closeCardMenus();
-  gameSupportPanel.hidden = true;
-  gameSupportButton.setAttribute("aria-expanded", "false");
+  hideElement(gameSupportPanel);
+  if (gameSupportButton) {
+    gameSupportButton.setAttribute("aria-expanded", "false");
+  }
 });
 document.addEventListener("keydown", (event) => {
   if (event.key === "Escape") closeSideMenu();
 });
 
+[menuButton, getStartedButton, addButton].forEach((button) => {
+  if (button) button.disabled = false;
+});
+closeSideMenu();
+hideElement(buildPage);
+hideElement(loaderPage);
+hideElement(allLoaderPage);
+hideElement(customIdPage);
+hideElement(gameSupportPanel);
 setupMagneticButton();
 updateProjectTypeFields();
 updateKeylessHint();
