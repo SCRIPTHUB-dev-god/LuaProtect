@@ -1,11 +1,12 @@
 // GET /api/loaders -> list loaders
 // POST /api/loaders -> create loader, save main.lua as a new database version
-// PATCH /api/loaders?id={id} -> edit loader or custom ID, save as a new version
+// PATCH /api/loaders?id={id} -> edit loader, custom ID, or action reprotect
 // DELETE /api/loaders?id={id} -> delete loader and all saved versions
 import {
   createLoader,
   deleteLoader,
   listLoaders,
+  reprotectLoader,
   updateLoader,
 } from "./_store.js";
 import {
@@ -23,6 +24,8 @@ function loaderResponse(loader) {
     sourceVersion: loader.sourceVersion || null,
     sourceHash: loader.sourceHash || null,
     updatedAt: loader.updatedAt || null,
+    reprotected: Boolean(loader.reprotected),
+    sourceChanged: Boolean(loader.sourceChanged),
   };
 }
 
@@ -52,6 +55,10 @@ export default async function handler(req, res) {
       const id = req.query?.id || url.searchParams.get("id") || "";
       if (!id) return sendError(res, 400, "Loader id is required.");
       const body = await parseJsonBody(req);
+      if (body.action === "reprotect") {
+        const loader = await reprotectLoader(String(id));
+        return res.status(200).json(loaderResponse(loader));
+      }
       const loader = await updateLoader(String(id), {
         projectId: body.projectId,
         name: body.name,
