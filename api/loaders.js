@@ -1,7 +1,7 @@
-// GET /api/loaders -> list published loaders for index.html
-// POST /api/loaders -> publish { name, source }
-// PATCH /api/loaders?id={proId} -> edit name/source atau custom ID
-// DELETE /api/loaders?id={proId} -> delete loader, proA system, and main.lua
+// GET /api/loaders -> list published projects for index.html
+// POST /api/loaders -> publish a project with name, source, and type settings
+// PATCH /api/loaders?id={proId} -> edit project settings, source, or custom ID
+// DELETE /api/loaders?id={proId} -> delete the project and its files
 import {
   createLoader,
   deleteLoader,
@@ -29,6 +29,11 @@ export default async function handler(req, res) {
       const loader = await createLoader({
         name: body.name,
         source: body.source ?? body.main ?? body.mainLua ?? "",
+        type: body.type,
+        placeId: body.placeId,
+        placeIds: body.placeIds,
+        fallbackType: body.fallbackType,
+        fallbackText: body.fallbackText,
       });
       const item = publicLoader(loader);
       return res.status(201).json({ loader: item, ...item });
@@ -37,12 +42,17 @@ export default async function handler(req, res) {
     if (req.method === "PATCH") {
       const url = new URL(req.url || "/", "https://luau-pro.vercel.app");
       const id = req.query?.id || url.searchParams.get("id") || "";
-      if (!id) return sendError(res, 400, "Loader id is required.");
+      if (!id) return sendError(res, 400, "Project id is required.");
       const body = await parseJsonBody(req);
       const loader = await updateLoader(String(id), {
         name: body.name,
         source: body.source ?? body.main ?? body.mainLua,
         customId: body.customId,
+        type: body.type,
+        placeId: body.placeId,
+        placeIds: body.placeIds,
+        fallbackType: body.fallbackType,
+        fallbackText: body.fallbackText,
       });
       const item = publicLoader(loader);
       return res.status(200).json({ loader: item, ...item });
@@ -51,7 +61,7 @@ export default async function handler(req, res) {
     if (req.method === "DELETE") {
       const url = new URL(req.url || "/", "https://luau-pro.vercel.app");
       const id = req.query?.id || url.searchParams.get("id") || "";
-      if (!id) return sendError(res, 400, "Loader id is required.");
+      if (!id) return sendError(res, 400, "Project id is required.");
       const deleted = await deleteLoader(String(id));
       return res.status(200).json({ ok: true, deleted: publicLoader(deleted) });
     }
