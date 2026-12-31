@@ -607,6 +607,17 @@ if task and task.wait then
     task.wait(0.1)
 end
 
+local function mainErrorMessage(result)
+    local message = tostring(result)
+    if message:find("HTTP 404", 1, true) then
+        return message
+            .. "\\n[luau-pro] main.lua got HTTP 404. "
+            .. "If the loader content is a loadstring, click Reprotect "
+            .. "in the loader dropdown or edit main.lua."
+    end
+    return result
+end
+
 local mainDone = false
 local mainOk = true
 local mainResult = nil
@@ -626,7 +637,7 @@ else
 end
 
 if mainDone and not mainOk then
-    error(mainResult, 0)
+    error(mainErrorMessage(mainResult), 0)
 end
 if enablePrint then
     print("[luau-pro] work, have fun")
@@ -637,7 +648,7 @@ if task and task.wait then
     end
 end
 if not mainOk then
-    error(mainResult, 0)
+    error(mainErrorMessage(mainResult), 0)
 end
 return mainResult
 `;
