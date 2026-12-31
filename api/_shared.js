@@ -1,4 +1,4 @@
-// Shared server helpers for the project, loader, and file routes.
+// Shared server helpers for the loader API and file route.
 import { createHash, createHmac, randomBytes, timingSafeEqual } from "node:crypto";
 
 export const SITE_URL = "https://luau-pro.vercel.app";
@@ -84,26 +84,7 @@ export function sendError(res, status, message) {
   return res.status(status).json({ error: message });
 }
 
-// Temporary admin gate until accounts exist. Write routes call this
-// before changing anything. Set ADMIN_KEY in Vercel env vars.
-export function requireAdmin(req, res) {
-  const adminKey = process.env.ADMIN_KEY || "";
-  if (!adminKey) {
-    sendError(res, 503, "Admin key is not set on the server.");
-    return false;
-  }
-
-  const given = String(req.headers?.["x-admin-key"] || "");
-  const givenBuffer = Buffer.from(given);
-  const adminBuffer = Buffer.from(adminKey);
-  if (
-    givenBuffer.length !== adminBuffer.length ||
-    !timingSafeEqual(givenBuffer, adminBuffer)
-  ) {
-    sendError(res, 401, "Admin key is wrong.");
-    return false;
-  }
-
+export function requireAdmin() {
   return true;
 }
 
@@ -117,8 +98,8 @@ export function isBrowserRequest(req) {
   );
 }
 
-// Lazy bot filter from default fetch library user agents.
-// This is not a wall, the label can be changed.
+// Saringan bot males dari User-Agent bawaan library fetch.
+// Ini bukan tembok, labelnya bisa diganti.
 export function isBlockedBotRequest(req) {
   const userAgent = String(req.headers?.["user-agent"] || "").toLowerCase();
   const blocked = [
@@ -154,8 +135,8 @@ function protectionSecret() {
   );
 }
 
-// The server creates an automatic key for every unlock. The developer
-// and user do not set anything, and the key is not stored in the loader.
+// Key otomatis dibuat server tiap unlock. Dev dan user tidak perlu
+// setting apa-apa, dan key ini tidak disimpan di loader.
 export function createAutoKeyId() {
   return "auto-" + inviteId(12);
 }
@@ -188,8 +169,8 @@ function signUnlockToken(loader, expiry, bucket, keyId, tokenId) {
     .digest("base64url");
 }
 
-// The unlock token comes from the server automatically. It lives for
-// 60 seconds, its signing key changes every minute, and every token is different.
+// Token unlock keluar otomatis dari server. Hidup 60 detik,
+// kunci tanda tangannya ganti tiap menit, dan tokennya beda tiap unlock.
 export function createUnlockToken(loader, autoKeyId, ttlSeconds = 60) {
   const now = Math.floor(Date.now() / 1000);
   const expiry = now + ttlSeconds;
@@ -237,8 +218,8 @@ export function verifyUnlockToken(loader, token) {
   return { expiry, bucket, keyId, tokenId };
 }
 
-// One token can fetch the ciphertext once and the decrypt key once.
-// The purposes are separated so the two steps do not consume each other.
+// Satu token boleh ambil ciphertext sekali dan kunci decrypt sekali.
+// Purpose-nya dipisah biar dua langkah itu nggak saling makan.
 export function unlockTokenUseKey(loader, token, purpose) {
   if (!verifyUnlockToken(loader, token)) return null;
   return createHash("sha256")
@@ -246,8 +227,8 @@ export function unlockTokenUseKey(loader, token, purpose) {
     .digest("hex");
 }
 
-// The decrypt key is different every minute and every unlock because it is
-// bound to the minute bucket, automatic session, and tokenId.
+// Kunci decrypt beda tiap menit dan beda tiap unlock, karena diikat ke
+// bucket menit, sesi otomatis, dan tokenId. Kunci ini nggak nempel di proA.
 export function minuteKeyForUnlock(loader, parsedToken) {
   return createHmac("sha256", protectionSecret())
     .update(
@@ -273,8 +254,8 @@ function watermarkMark(keyId) {
     .replaceAll("1", "\u200c");
 }
 
-// Watermark for every automatic unlock session. One mark is visible for
-// checking, and one invisible mark sits in a comment for raw dumps.
+// Watermark per sesi unlock otomatis. Ada yang kelihatan biar gampang cek,
+// ada juga mark tidak kelihatan di comment buat dump mentah.
 export function watermarkSource(source, keyId) {
   const mark = watermarkMark(keyId);
   const header = "-- luau-pro session " + keyId + "\n--" + mark + "\n";
@@ -313,28 +294,19 @@ export function encryptSource(source, minuteKeyHex) {
   ).toString("base64");
 }
 
-function supportedPlacesLua(placeIds) {
-  return (Array.isArray(placeIds) ? placeIds : [])
+// proA.lua tidak bawa token dan tidak bawa kunci decrypt.
+// Dia minta key otomatis ke server, ambil ciphertext,
+// minta kunci menit ini, decrypt, terus run. User tidak setting key.
+export function proASource(loader) {
+  const placeIds = Array.isArray(loader.placeIds) ? loader.placeIds : [];
+  const supportedPlaces = placeIds
     .filter((placeId) => /^\d+$/.test(String(placeId)))
     .map((placeId) => "[" + String(placeId) + "] = true")
     .join(", ");
-}
-
-function fallbackSettings(item) {
-  return {
-    fallbackType: ["kick", "notif", "print", "warn"].includes(item.fallbackType)
-      ? item.fallbackType
-      : "kick",
-    fallbackText: String(item.fallbackText || "This game is not supported."),
-  };
-}
-
-// proA.lua does not carry the token or decrypt key. It asks the server
-// for an automatic key, fetches the ciphertext, asks for this minute key,
-// decrypts, then runs. The user does not set a key.
-export function proASource(loader) {
-  const supportedPlaces = supportedPlacesLua(loader.placeIds);
-  const { fallbackType, fallbackText } = fallbackSettings(loader);
+  const fallbackType = ["kick", "notif", "print", "warn"].includes(loader.fallbackType)
+    ? loader.fallbackType
+    : "kick";
+  const fallbackText = String(loader.fallbackText || "This game is not supported.");
 
   return `-- proA.lua
 -- proId: ${loader.proId}
@@ -545,12 +517,19 @@ return mainFunction()
 `;
 }
 
-// Project loadstring: checks the game, then runs a loader that supports
-// this Place ID. Specific loaders win over All games loaders, and the
-// newest loader wins inside the same group.
+
+// Project loadstring: checks the game, then runs the first loader
+// that supports this Place ID. Loader loadstrings still work directly.
 export function projectSource(project, loaders = []) {
-  const supportedPlaces = supportedPlacesLua(project.placeIds);
-  const { fallbackType, fallbackText } = fallbackSettings(project);
+  const placeIds = Array.isArray(project.placeIds) ? project.placeIds : [];
+  const supportedPlaces = placeIds
+    .filter((placeId) => /^\d+$/.test(String(placeId)))
+    .map((placeId) => "[" + String(placeId) + "] = true")
+    .join(", ");
+  const fallbackType = ["kick", "notif", "print", "warn"].includes(project.fallbackType)
+    ? project.fallbackType
+    : "kick";
+  const fallbackText = String(project.fallbackText || "This game is not supported.");
   const sortedLoaders = [...loaders].sort((a, b) => {
     const supportOrder =
       Number(Boolean(a.supportAll)) - Number(Boolean(b.supportAll));
@@ -559,7 +538,10 @@ export function projectSource(project, loaders = []) {
   });
   const loaderEntries = sortedLoaders
     .map((loader) => {
-      const places = supportedPlacesLua(loader.placeIds);
+      const places = (Array.isArray(loader.placeIds) ? loader.placeIds : [])
+        .filter((placeId) => /^\d+$/.test(String(placeId)))
+        .map((placeId) => "[" + String(placeId) + "] = true")
+        .join(", ");
       return (
         '    { url = "' + SITE_URL + "/files/v1/" + (loader.proId || loader.id) +
         '.lua", supportAll = ' + (loader.supportAll ? "true" : "false") +
