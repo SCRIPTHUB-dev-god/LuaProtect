@@ -536,7 +536,8 @@ export async function updateLoader(id, input = {}) {
   );
   if (!loader) throw makeError("Loader not found.", 404);
 
-  if (!loader.projectId) {
+  const wasLegacy = !loader.projectId;
+  if (wasLegacy) {
     const split = await splitLegacyProject(loader);
     loader = split.loader;
   }
@@ -556,8 +557,11 @@ export async function updateLoader(id, input = {}) {
       ? input.source
       : null;
 
-  const customId =
+  let customId =
     input.customId === undefined ? "" : String(input.customId).trim();
+  // An old loader is shown with the project id. Saving that same id is
+  // a no-op after the split, not a clash with the project.
+  if (wasLegacy && customId === id) customId = "";
   const nextId = customId || loader.proId;
 
   if (customId) {
