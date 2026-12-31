@@ -1,10 +1,11 @@
-// GET /api/loaders -> list published projects for index.html
-// POST /api/loaders -> publish a project with name, source, and type settings
-// PATCH /api/loaders?id={proId} -> edit project settings, source, or custom ID
-// DELETE /api/loaders?id={proId} -> delete the project and its files
+// GET    /api/loaders?projectId={projectId}
+// POST   /api/loaders
+// PATCH  /api/loaders?id={loaderId}
+// DELETE /api/loaders?id={loaderId}
 import {
   createLoader,
   deleteLoader,
+  getProjectById,
   listLoaders,
   updateLoader,
 } from "./_store.js";
@@ -20,50 +21,39 @@ export default async function handler(req, res) {
 
   try {
     if (req.method === "GET") {
+      const projectId = String(req.query?.projectId || "").trim();
+      if (projectId) {
+        const project = await getProjectById(projectId);
+        if (!project) return sendError(res, 404, "Project not found.");
+        return res.status(200).json({
+          loaders: (project.loaders || []).map(publicLoader),
+        });
+      }
+
       const loaders = await listLoaders();
-      return res.status(200).json({ loaders: loaders.map(publicLoader) });
+      return res.status(200).json({
+        loaders: loaders.map(publicLoader),
+      });
     }
 
     if (req.method === "POST") {
       const body = await parseJsonBody(req);
-      const loader = await createLoader({
-        name: body.name,
-        source: body.source ?? body.main ?? body.mainLua ?? "",
-        type: body.type,
-        placeId: body.placeId,
-        placeIds: body.placeIds,
-        fallbackType: body.fallbackType,
-        fallbackText: body.fallbackText,
-      });
-      const item = publicLoader(loader);
-      return res.status(201).json({ loader: item, ...item });
+      const loader = await createLoader(body);
+      return res.status(201).json({ loader: publicLoader(loader) });
     }
 
+    const id = String(req.query?.id || "").trim();
+    if (!id) return sendError(res, 400, "Loader id is required.");
+
     if (req.method === "PATCH") {
-      const url = new URL(req.url || "/", "https://luau-pro.vercel.app");
-      const id = req.query?.id || url.searchParams.get("id") || "";
-      if (!id) return sendError(res, 400, "Project id is required.");
       const body = await parseJsonBody(req);
-      const loader = await updateLoader(String(id), {
-        name: body.name,
-        source: body.source ?? body.main ?? body.mainLua,
-        customId: body.customId,
-        type: body.type,
-        placeId: body.placeId,
-        placeIds: body.placeIds,
-        fallbackType: body.fallbackType,
-        fallbackText: body.fallbackText,
-      });
-      const item = publicLoader(loader);
-      return res.status(200).json({ loader: item, ...item });
+      const loader = await updateLoader(id, body);
+      return res.status(200).json({ loader: publicLoader(loader) });
     }
 
     if (req.method === "DELETE") {
-      const url = new URL(req.url || "/", "https://luau-pro.vercel.app");
-      const id = req.query?.id || url.searchParams.get("id") || "";
-      if (!id) return sendError(res, 400, "Project id is required.");
-      const deleted = await deleteLoader(String(id));
-      return res.status(200).json({ ok: true, deleted: publicLoader(deleted) });
+      await deleteLoader(id);
+      return res.status(200).json({ ok: true });
     }
 
     res.setHeader("Allow", "GET, POST, PATCH, DELETE");
