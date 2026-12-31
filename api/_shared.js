@@ -513,6 +513,79 @@ if not mainFunction then
     fail(loadError)
 end
 
+local function loadLocalAssetFallback(selfOrAsset, asset)
+    local value = asset
+    if value == nil then
+        value = selfOrAsset
+    end
+    local id = tostring(value)
+    if id:match("^%d+$") then
+        id = "rbxassetid://" .. id
+    end
+    local okObjects, objects = pcall(function()
+        return game:GetObjects(id)
+    end)
+    if okObjects and type(objects) == "table" and objects[1] then
+        return objects[1]
+    end
+    local numericId = tonumber(id:match("^rbxassetid://(%d+)$"))
+    if numericId then
+        local okLoad, loaded = pcall(function()
+            return game:GetService("InsertService"):LoadAsset(numericId)
+        end)
+        if okLoad and loaded then
+            local children = loaded:GetChildren()
+            if #children == 1 then
+                return children[1]
+            end
+            return loaded
+        end
+    end
+    if okObjects then
+        return objects
+    end
+    error(objects, 0)
+end
+
+local hookEnv = nil
+if type(getgenv) == "function" then
+    local okEnv, resultEnv = pcall(getgenv)
+    if okEnv and type(resultEnv) == "table" then
+        hookEnv = resultEnv
+    end
+end
+if not hookEnv then
+    hookEnv = _G
+end
+
+if type(hookmetamethod) == "function"
+    and not hookEnv["luau-pro-loadlocalasset-hook"] then
+    local oldIndex = nil
+    local function indexHook(self, key)
+        if key == "LoadLocalAsset"
+            and (type(checkcaller) ~= "function" or checkcaller()) then
+            local okClass, className = pcall(oldIndex, self, "ClassName")
+            if okClass and className == "InsertService" then
+                return loadLocalAssetFallback
+            end
+        end
+        return oldIndex(self, key)
+    end
+    if type(newcclosure) == "function" then
+        local okClosure, closure = pcall(newcclosure, indexHook)
+        if okClosure and type(closure) == "function" then
+            indexHook = closure
+        end
+    end
+    local okHook, hookResult = pcall(function()
+        return hookmetamethod(game, "__index", indexHook)
+    end)
+    if okHook and type(hookResult) == "function" then
+        oldIndex = hookResult
+        hookEnv["luau-pro-loadlocalasset-hook"] = true
+    end
+end
+
 return mainFunction()
 `;
 }
