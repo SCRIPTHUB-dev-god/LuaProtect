@@ -113,6 +113,53 @@ async function readJson(response) {
   return data;
 }
 
+function getSavedAdminKey() {
+  try {
+    return localStorage.getItem("luau-pro-admin-key") || "";
+  } catch {
+    return "";
+  }
+}
+
+function saveAdminKey(key) {
+  try {
+    localStorage.setItem("luau-pro-admin-key", key);
+  } catch {
+    // The key still works for this request through the retry header.
+  }
+}
+
+function clearSavedAdminKey() {
+  try {
+    localStorage.removeItem("luau-pro-admin-key");
+  } catch {
+    // Nothing to clear if storage is blocked.
+  }
+}
+
+// Write requests need the admin key. The first write asks for it,
+// then the browser keeps it in localStorage for the next writes.
+async function writeFetch(url, options = {}) {
+  let adminKey = getSavedAdminKey();
+
+  for (let attempt = 0; attempt < 3; attempt += 1) {
+    const headers = { ...(options.headers || {}) };
+    if (adminKey) headers["x-admin-key"] = adminKey;
+
+    const response = await fetch(url, { ...options, headers });
+    if (response.status !== 401) return response;
+
+    clearSavedAdminKey();
+    adminKey = "";
+    if (attempt === 2) return response;
+
+    const enteredKey = window.prompt("Enter admin key");
+    if (!enteredKey) return response;
+    adminKey = enteredKey.trim();
+    saveAdminKey(adminKey);
+  }
+}
+
 function setStatus(message) {
   statusText.textContent = message || "";
 }
@@ -581,7 +628,7 @@ function renderProjects() {
       deleteButton.disabled = true;
       setStatus("");
       try {
-        const response = await fetch(
+        const response = await writeFetch(
           "/api/projects?id=" + encodeURIComponent(project.id),
           { method: "DELETE" }
         );
@@ -684,7 +731,7 @@ function renderAllLoaders() {
       copyButton.disabled = true;
       deleteButton.disabled = true;
       try {
-        const response = await fetch(
+        const response = await writeFetch(
           "/api/loaders?id=" + encodeURIComponent(loader.id),
           { method: "DELETE" }
         );
@@ -848,7 +895,7 @@ async function saveCustomIdItem() {
 
   try {
     const endpoint = customIdTarget.kind === "project" ? "/api/projects" : "/api/loaders";
-    const response = await fetch(
+    const response = await writeFetch(
       endpoint + "?id=" + encodeURIComponent(customIdTarget.item.id),
       {
         method: "PATCH",
@@ -899,7 +946,7 @@ async function publishProject() {
 
   try {
     const wasEditing = Boolean(editingProjectId);
-    const response = await fetch(
+    const response = await writeFetch(
       wasEditing
         ? "/api/projects?id=" + encodeURIComponent(editingProjectId)
         : "/api/projects",
@@ -967,7 +1014,7 @@ async function saveLoaderItem() {
 
   try {
     const wasEditing = Boolean(editingLoaderId);
-    const response = await fetch(
+    const response = await writeFetch(
       wasEditing
         ? "/api/loaders?id=" + encodeURIComponent(editingLoaderId)
         : "/api/loaders",
