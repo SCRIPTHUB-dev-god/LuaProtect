@@ -1,251 +1,260 @@
 <!doctype html>
 <html lang="en">
-<head>
+<head><style>
+@font-face {
+  font-family: "Optimistic";
+  font-style: normal;
+  font-weight: 400 600;
+  font-display: swap;
+  src: url("/fonts/OptimisticAI_VF_Optimized.woff2") format("woff2");
+}
+@font-face {
+  font-family: "Optimistic Mono";
+  font-style: normal;
+  font-weight: 400;
+  font-display: swap;
+  src: url("/fonts/OptimisticMono_W_TextRegular.woff2") format("woff2");
+}
+:where(html) {
+  font-family: "Optimistic", system-ui, sans-serif;
+}
+:where(code, pre, kbd, samp) {
+  font-family: "Optimistic Mono", ui-monospace, monospace;
+}
+</style>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>luau-pro</title>
+  <link rel="icon" href="icon.png">
   <link rel="stylesheet" href="style.css">
 </head>
 <body>
-  <div class="bg-orb orb-one" aria-hidden="true"></div>
-  <div class="bg-orb orb-two" aria-hidden="true"></div>
-
-  <header class="topbar glass">
-    <a class="brand" href="/">
-      <span class="brand-mark"><img class="brand-logo" src="icon.png" alt="luau-pro logo"></span>
-      <span>
-        <strong>luau-pro</strong>
-        <small>Protect builder</small>
-      </span>
+  <header class="site-header">
+    <a class="brand" href="#" aria-label="luau-pro home">
+      <img class="brand-icon" src="icon.png" alt="">
+      <span>luau-pro</span>
     </a>
-    <button id="menuButton" class="menu-button" type="button" aria-label="Open menu" aria-expanded="false">
+    <button id="menuButton" class="icon-button" type="button" aria-label="Open menu" aria-expanded="false">
       <i data-lucide="menu"></i>
     </button>
   </header>
 
-  <div id="menuOverlay" class="menu-overlay" hidden></div>
-
-  <aside id="sideMenu" class="side-menu glass" aria-hidden="true" inert>
-    <div class="side-menu-head">
-      <button id="closeMenuButton" class="menu-close" type="button" aria-label="Close menu">
-        <i data-lucide="x"></i>
-      </button>
-      <h2>Menu</h2>
-    </div>
-
-    <nav class="side-menu-tabs" aria-label="Menu tabs">
-      <button class="side-tab" type="button" data-tab="home">
-        <i data-lucide="house"></i><span>Home</span>
-      </button>
-      <button class="side-tab" type="button" data-tab="dashboard">
-        <i data-lucide="layout-dashboard"></i><span>Dashboard</span>
-      </button>
-      <button class="side-tab" type="button" data-tab="project">
-        <i data-lucide="folder"></i><span>Project</span>
-      </button>
-      <button class="side-tab" type="button" data-tab="loader">
-        <i data-lucide="rocket"></i><span>Loader</span>
-      </button>
-      <button class="side-tab" type="button" data-tab="docs">
-        <i data-lucide="book-open"></i><span>Docs</span>
-      </button>
-    </nav>
-  </aside>
-
-  <main class="shell">
-    <section id="homeView" class="tab-view home-view">
-      <div class="home-hero">
-        <h1>Welcome to<br>luau-pro</h1>
-        <p>Build, protect, and publish your Luau loaders.</p>
-        <button id="getStartedButton" class="get-started-button" type="button">
+  <main class="page">
+    <section id="homeView" class="view home-view">
+      <div class="hero">
+        <p class="eyebrow">Project and loader protection</p>
+        <h1>Welcome to luau-pro</h1>
+        <p class="hero-text">Create a project, add loaders inside it, then share one loadstring.</p>
+        <button id="getStartedButton" class="button primary magnetic-button" type="button">
           <span>Get Started</span>
           <i data-lucide="arrow-right"></i>
         </button>
       </div>
-
-      <article class="protection-card glass">
-        <span class="protection-icon"><i data-lucide="shield"></i></span>
-        <h2>Protection</h2>
-        <p>Open the Docs tab to see how the protection system works.</p>
-      </article>
+      <section class="protection-card" aria-label="Protection">
+        <div class="protection-icon"><i data-lucide="shield-check"></i></div>
+        <div>
+          <h2>Protection</h2>
+          <p>The browser sees a page. The loadstring gets the protection file, then the main stays private on the server.</p>
+        </div>
+      </section>
     </section>
 
-    <section id="dashboardView" class="tab-view placeholder-view glass" hidden>
-      <i data-lucide="layout-dashboard"></i>
-      <h2>Dashboard</h2>
-      <p>Coming soon.</p>
+    <section id="dashboardView" class="view" hidden>
+      <div class="section-head">
+        <h1>Dashboard</h1>
+        <p>Coming soon.</p>
+      </div>
     </section>
 
-    <section id="projectView" class="tab-view" hidden>
-      <section class="toolbar glass">
+    <section id="projectView" class="view" hidden>
+      <div class="section-head">
+        <h1>Project</h1>
+        <p>Create a project, then add loaders inside it.</p>
+      </div>
+      <div class="toolbar">
         <label class="search-box">
           <i data-lucide="search"></i>
-          <input id="searchInput" type="search" placeholder="Search project name or ID" autocomplete="off">
+          <input id="searchInput" type="search" placeholder="Search project" autocomplete="off">
         </label>
-        <button id="addButton" class="add-button" type="button" aria-label="Add project">
+        <button id="addButton" class="button primary" type="button">
           <i data-lucide="plus"></i>
+          <span>Create Project</span>
         </button>
-      </section>
-
+      </div>
       <p id="statusText" class="status" role="status"></p>
-      <section id="emptyState" class="empty glass" hidden></section>
-      <section id="loaderList" class="loader-list"></section>
+      <div id="emptyState" class="empty-state" hidden></div>
+      <div id="loaderList" class="loader-grid"></div>
     </section>
 
-    <section id="loaderView" class="tab-view placeholder-view glass" hidden>
-      <i data-lucide="rocket"></i>
-      <h2>Loader</h2>
-      <p>Coming soon.</p>
+    <section id="loaderView" class="view" hidden>
+      <div class="section-head">
+        <h1>Loader</h1>
+        <p>Open a project, then use Create Loader or See All Loader.</p>
+      </div>
     </section>
 
-    <section id="docsView" class="tab-view docs-view" hidden>
-      <div class="docs-head glass">
-        <span class="protection-icon"><i data-lucide="book-open"></i></span>
-        <h2>Docs</h2>
+    <section id="docsView" class="view" hidden>
+      <div class="section-head">
+        <h1>Docs</h1>
         <p>How the protection system works, using example file names.</p>
       </div>
-
-      <div class="docs-grid">
-        <article class="docs-card glass">
-          <span class="docs-step">1</span>
-          <h3>Create a project</h3>
-          <p>A project has a name, a type, supported games, a fallback, and a Keyless toggle. The project itself does not hold <code>example-main.lua</code>.</p>
+      <div class="docs-list">
+        <article class="doc-card">
+          <span class="doc-number">1</span>
+          <div>
+            <h2>Create a project</h2>
+            <p>A project has a name, a type, supported games, a fallback, and a Keyless toggle. The project itself does not hold <code>example-main.lua</code>.</p>
+          </div>
         </article>
-
-        <article class="docs-card glass">
-          <span class="docs-step">2</span>
-          <h3>Create loaders inside it</h3>
-          <p>Every loader has a name, a game support dropdown, and <code>example-main.lua</code>. Game support can be one game, many games, or all games from the project. The source is stored privately on the server.</p>
+        <article class="doc-card">
+          <span class="doc-number">2</span>
+          <div>
+            <h2>Create loaders inside it</h2>
+            <p>Every loader has a name, a game support dropdown, and <code>example-main.lua</code>. Game support can be one game, many games, or all games from the project. The source is stored privately on the server.</p>
+          </div>
         </article>
-
-        <article class="docs-card glass">
-          <span class="docs-step">3</span>
-          <h3>Run the project loadstring</h3>
-          <p>The project loadstring checks <code>game.PlaceId</code>, then runs the first loader that supports that game. If the game is not supported, the project fallback runs: Kick, Notif, Print, or Warn, with the title <code>luau pro fallback</code>.</p>
-          <code class="docs-code">loadstring(game:HttpGet("https://luau-pro.vercel.app/files/v1/example-project-id.lua"))()</code>
+        <article class="doc-card">
+          <span class="doc-number">3</span>
+          <div>
+            <h2>Run the project loadstring</h2>
+            <p>The project loadstring checks <code>game.PlaceId</code>, then runs the first loader that supports that game. If the game is not supported, the project fallback runs: Kick, Notif, Print, or Warn, with the title <code>luau pro fallback</code>.</p>
+            <code class="doc-code">loadstring(game:HttpGet("https://luau-pro.vercel.app/files/v1/example-project-id.lua"))()</code>
+          </div>
         </article>
-
-        <article class="docs-card glass">
-          <span class="docs-step">4</span>
-          <h3>Or run a loader directly</h3>
-          <p>Every loader also has its own loadstring.</p>
-          <code class="docs-code">loadstring(game:HttpGet("https://luau-pro.vercel.app/files/v1/example-loader-id.lua"))()</code>
+        <article class="doc-card">
+          <span class="doc-number">4</span>
+          <div>
+            <h2>Or run a loader directly</h2>
+            <p>Every loader also has its own loadstring.</p>
+            <code class="doc-code">loadstring(game:HttpGet("https://luau-pro.vercel.app/files/v1/example-loader-id.lua"))()</code>
+          </div>
         </article>
-
-        <article class="docs-card glass">
-          <span class="docs-step">5</span>
-          <h3>The protection file unlocks the main</h3>
-          <p>With Keyless on, <code>example-protection.lua</code> asks the server for a one-time unlock token. The server sends <code>example-main.lua</code> in encrypted form, then sends a decrypt key that changes every minute. The key system is coming soon, so Keyless off still uses the automatic key for now.</p>
+        <article class="doc-card">
+          <span class="doc-number">5</span>
+          <div>
+            <h2>The protection file unlocks the main</h2>
+            <p>With Keyless on, <code>example-protection.lua</code> asks the server for a one-time unlock token. The server sends <code>example-main.lua</code> in encrypted form, then sends a decrypt key that changes every minute. The key system is coming soon, so Keyless off still uses the automatic key for now.</p>
+          </div>
         </article>
-
-        <article class="docs-card glass">
-          <span class="docs-step">6</span>
-          <h3>Edit, Custom ID, and Delete</h3>
-          <p>Projects and loaders can be edited and can use a Custom ID. Deleting a project deletes every loader inside it too. Opening <code>example-project-id.lua</code> or <code>example-loader-id.lua</code> in a browser shows a page, not the raw source.</p>
+        <article class="doc-card">
+          <span class="doc-number">6</span>
+          <div>
+            <h2>Edit, Custom ID, and Delete</h2>
+            <p>Projects and loaders can be edited and can use a Custom ID. Deleting a project deletes every loader inside it too. Opening <code>example-project-id.lua</code> or <code>example-loader-id.lua</code> in a browser shows a page, not the raw source.</p>
+          </div>
         </article>
       </div>
     </section>
   </main>
 
-  <section id="buildPage" class="build-overlay" hidden aria-labelledby="buildTitle">
-    <div class="build-sheet glass">
-      <div class="build-head">
-        <span class="build-icon"><i data-lucide="folder-plus"></i></span>
-        <div>
-          <h2 id="buildTitle">Create Project</h2>
-          <p id="buildDescription">Add a project name, choose a type, then set Keyless.</p>
-        </div>
-      </div>
+  <div id="menuOverlay" class="menu-overlay" hidden></div>
+  <aside id="sideMenu" class="side-menu" aria-hidden="true">
+    <button id="closeMenuButton" class="icon-button side-close" type="button" aria-label="Close menu">
+      <i data-lucide="x"></i>
+    </button>
+    <nav class="side-nav" aria-label="Main menu">
+      <button class="side-tab active" type="button" data-tab="home">
+        <i data-lucide="home"></i>
+        <span>Home</span>
+      </button>
+      <button class="side-tab" type="button" data-tab="dashboard">
+        <i data-lucide="layout-dashboard"></i>
+        <span>Dashboard</span>
+      </button>
+      <button class="side-tab" type="button" data-tab="project">
+        <i data-lucide="folder-open"></i>
+        <span>Project</span>
+      </button>
+      <button class="side-tab" type="button" data-tab="loader">
+        <i data-lucide="file-code-2"></i>
+        <span>Loader</span>
+      </button>
+      <button class="side-tab" type="button" data-tab="docs">
+        <i data-lucide="book-open"></i>
+        <span>Docs</span>
+      </button>
+    </nav>
+  </aside>
 
-      <div class="field">
-        <label for="projectName"><i data-lucide="tag"></i>Project name</label>
-        <input id="projectName" type="text" placeholder="My project" autocomplete="off">
+  <div id="buildPage" class="build-page" hidden>
+    <section class="sheet" role="dialog" aria-modal="true" aria-labelledby="buildTitle">
+      <div class="sheet-head">
+        <h2 id="buildTitle">Create Project</h2>
+        <p id="buildDescription">Add a project name, choose a type, then set Keyless.</p>
       </div>
-
-      <div class="field">
-        <label for="projectType"><i data-lucide="layers"></i>Type</label>
+      <label class="field">
+        <span>Project name</span>
+        <input id="projectName" type="text" placeholder="Project name" autocomplete="off">
+      </label>
+      <label class="field">
+        <span>Type</span>
         <select id="projectType">
           <option value="universal">Universal</option>
           <option value="one">One Game</option>
           <option value="multi">Multi Game</option>
         </select>
+      </label>
+      <div id="oneGameFields" hidden>
+        <label class="field">
+          <span>Place ID</span>
+          <input id="onePlaceId" type="text" inputmode="numeric" placeholder="Place ID" autocomplete="off">
+        </label>
       </div>
-
-      <section id="oneGameFields" class="project-type-fields" hidden>
+      <div id="multiGameFields" hidden>
         <div class="field">
-          <label for="onePlaceId"><i data-lucide="map-pin"></i>Place ID</label>
-          <input id="onePlaceId" type="text" inputmode="numeric" placeholder="123456789" autocomplete="off">
-        </div>
-      </section>
-
-      <section id="multiGameFields" class="project-type-fields" hidden>
-        <div class="field">
-          <label><i data-lucide="map-pin"></i>Place IDs</label>
+          <span>Place ID</span>
           <div id="multiPlaceList" class="multi-place-list"></div>
-          <button id="newPlaceButton" class="button ghost new-place-button" type="button">
-            <i data-lucide="plus"></i><span>New Place</span>
+          <button id="newPlaceButton" class="button ghost" type="button">
+            <i data-lucide="plus"></i>
+            <span>New Place</span>
           </button>
         </div>
-      </section>
-
-      <section id="fallbackFields" class="project-type-fields" hidden>
-        <div class="field">
-          <label for="fallbackType"><i data-lucide="corner-down-right"></i>Fallback</label>
+      </div>
+      <div id="fallbackFields" hidden>
+        <label class="field">
+          <span>Fallback</span>
           <select id="fallbackType">
             <option value="kick">Kick</option>
             <option value="notif">Notif</option>
             <option value="print">Print</option>
             <option value="warn">Warn</option>
           </select>
-        </div>
-
-        <div class="field">
-          <label for="fallbackText"><i data-lucide="message-square"></i>Fallback text</label>
+        </label>
+        <label class="field">
+          <span>Fallback text</span>
           <input id="fallbackText" type="text" placeholder="This game is not supported." autocomplete="off">
-        </div>
-      </section>
-
-      <div class="keyless-row">
-        <div>
-          <label for="keylessToggle"><i data-lucide="key-round"></i>Keyless</label>
-          <p id="keylessHint">Uses the automatic key that changes every minute.</p>
-        </div>
-        <label class="switch">
-          <input id="keylessToggle" type="checkbox" checked>
-          <span class="switch-track"><span class="switch-thumb"></span></span>
         </label>
       </div>
-
-      <p id="buildError" class="build-error"></p>
-
-      <div class="build-actions">
-        <button id="cancelBuild" class="button ghost" type="button">
-          <i data-lucide="x"></i><span>Cancel</span>
-        </button>
+      <label class="toggle-row">
+        <span>
+          <strong>Keyless</strong>
+          <small id="keylessHint">Uses the automatic key that changes every minute.</small>
+        </span>
+        <input id="keylessToggle" class="switch" type="checkbox" checked>
+      </label>
+      <p id="buildError" class="error" role="alert"></p>
+      <div class="sheet-actions">
+        <button id="cancelBuild" class="button ghost" type="button">Cancel</button>
         <button id="publishButton" class="button primary" type="button">
-          <i data-lucide="plus"></i><span>Create</span>
+          <i data-lucide="plus"></i>
+          <span>Create</span>
         </button>
       </div>
-    </div>
-  </section>
+    </section>
+  </div>
 
-  <section id="loaderPage" class="build-overlay loader-overlay" hidden aria-labelledby="loaderTitle">
-    <div class="build-sheet glass">
-      <div class="build-head">
-        <span class="build-icon"><i data-lucide="rocket"></i></span>
-        <div>
-          <h2 id="loaderTitle">Create Loader</h2>
-          <p id="loaderDescription">Add a loader name, choose game support, then add main.lua.</p>
-        </div>
+  <div id="loaderPage" class="build-page" hidden>
+    <section class="sheet" role="dialog" aria-modal="true" aria-labelledby="loaderTitle">
+      <div class="sheet-head">
+        <h2 id="loaderTitle">Create Loader</h2>
+        <p id="loaderDescription">Choose game support, then add main.lua.</p>
       </div>
-
+      <label class="field">
+        <span>Loader name</span>
+        <input id="loaderName" type="text" placeholder="Loader name" autocomplete="off">
+      </label>
       <div class="field">
-        <label for="loaderName"><i data-lucide="tag"></i>Loader name</label>
-        <input id="loaderName" type="text" placeholder="My loader" autocomplete="off">
-      </div>
-
-      <div class="field">
-        <label><i data-lucide="gamepad-2"></i>Game support</label>
+        <span>Game support</span>
         <div id="supportDropdown" class="support-dropdown">
           <button id="gameSupportButton" class="support-button" type="button" aria-expanded="false">
             <span id="gameSupportSummary">All games</span>
@@ -253,81 +262,63 @@
           </button>
           <div id="gameSupportPanel" class="support-panel" hidden></div>
         </div>
-        <small class="field-hint">Choose one game, many games, or all games from this project.</small>
       </div>
-
-      <div class="field">
-        <label for="loaderMainSource"><i data-lucide="file-code"></i>main.lua</label>
-        <textarea id="loaderMainSource" spellcheck="false" placeholder="-- main.lua"></textarea>
-      </div>
-
-      <p id="loaderError" class="build-error"></p>
-
-      <div class="build-actions">
-        <button id="cancelLoader" class="button ghost" type="button">
-          <i data-lucide="x"></i><span>Cancel</span>
-        </button>
+      <label class="field">
+        <span>main.lua</span>
+        <textarea id="loaderMainSource" class="source-input" placeholder="-- main.lua" spellcheck="false"></textarea>
+      </label>
+      <p id="loaderError" class="error" role="alert"></p>
+      <div class="sheet-actions">
+        <button id="cancelLoader" class="button ghost" type="button">Cancel</button>
         <button id="saveLoader" class="button primary" type="button">
-          <i data-lucide="plus"></i><span>Create Loader</span>
+          <i data-lucide="plus"></i>
+          <span>Create Loader</span>
         </button>
       </div>
-    </div>
-  </section>
+    </section>
+  </div>
 
-  <section id="allLoaderPage" class="build-overlay all-loader-overlay" hidden aria-labelledby="allLoaderTitle">
-    <div class="build-sheet glass all-loader-sheet">
-      <div class="build-head">
-        <span class="build-icon"><i data-lucide="layers"></i></span>
+  <div id="allLoaderPage" class="build-page" hidden>
+    <section class="sheet sheet-wide" role="dialog" aria-modal="true" aria-labelledby="allLoaderTitle">
+      <div class="sheet-head sheet-head-row">
         <div>
           <h2 id="allLoaderTitle">All Loader</h2>
-          <p id="allLoaderSubtitle">Loaders in this project.</p>
+          <p id="allLoaderSubtitle">No project selected.</p>
         </div>
-        <button id="closeAllLoaderTop" class="menu-close all-loader-close" type="button" aria-label="Close all loader">
+        <button id="closeAllLoaderTop" class="icon-button" type="button" aria-label="Close all loader">
           <i data-lucide="x"></i>
         </button>
       </div>
-
-      <section id="allLoaderEmpty" class="empty" hidden></section>
-      <section id="allLoaderList" class="all-loader-list"></section>
-
-      <div class="build-actions">
-        <button id="closeAllLoader" class="button ghost" type="button">
-          <i data-lucide="x"></i><span>Close</span>
-        </button>
+      <div id="allLoaderEmpty" class="empty-state" hidden></div>
+      <div id="allLoaderList" class="all-loader-list"></div>
+      <div class="sheet-actions">
+        <button id="closeAllLoader" class="button ghost" type="button">Close</button>
       </div>
-    </div>
-  </section>
+    </section>
+  </div>
 
-  <section id="customIdPage" class="build-overlay custom-overlay" hidden aria-labelledby="customIdTitle">
-    <div class="build-sheet glass custom-sheet">
-      <div class="build-head">
-        <span class="build-icon"><i data-lucide="fingerprint"></i></span>
-        <div>
-          <h2 id="customIdTitle">Custom ID</h2>
-          <p id="customIdDescription">This ID appears in the loadstring.</p>
-        </div>
+  <div id="customIdPage" class="build-page" hidden>
+    <section class="sheet" role="dialog" aria-modal="true" aria-labelledby="customIdTitle">
+      <div class="sheet-head">
+        <h2 id="customIdTitle">Custom ID</h2>
+        <p id="customIdDescription">This ID appears in the loadstring.</p>
       </div>
-
-      <div class="field">
-        <label for="customIdInput"><i data-lucide="at-sign"></i>Custom ID</label>
-        <input id="customIdInput" type="text" placeholder="darxz-main" autocomplete="off">
-        <small class="field-hint">3-32 characters. Letters, numbers, - and _ only.</small>
-      </div>
-
-      <p id="customIdError" class="build-error"></p>
-
-      <div class="build-actions">
-        <button id="cancelCustomId" class="button ghost" type="button">
-          <i data-lucide="x"></i><span>Cancel</span>
-        </button>
+      <label class="field">
+        <span>Custom ID</span>
+        <input id="customIdInput" type="text" placeholder="custom-id" autocomplete="off">
+      </label>
+      <p id="customIdError" class="error" role="alert"></p>
+      <div class="sheet-actions">
+        <button id="cancelCustomId" class="button ghost" type="button">Cancel</button>
         <button id="saveCustomId" class="button primary" type="button">
-          <i data-lucide="save"></i><span>Save ID</span>
+          <i data-lucide="save"></i>
+          <span>Save ID</span>
         </button>
       </div>
-    </div>
-  </section>
+    </section>
+  </div>
 
-  <script src="https://unpkg.com/lucide@latest/dist/umd/lucide.min.js"></script>
+  <script src="https://cdn.jsdelivr.net/npm/lucide@0.468.0/dist/umd/lucide.min.js"></script>
   <script src="script.js"></script>
-</body>
+<script>(function(){var loc=location.href.replace(/#.*$/,"");var ATTR_NAMES=["data-product-id","data-productid","data-product_id","product-id","productid","product_id","data-source-entity-id","source-entity-id","source_entity_id","data-product","data-metadata","data-meta"];var DATASET_KEYS=["productId","productid","product_id","sourceEntityId","sourceentityid","source_entity_id","product","metadata","meta"];function readProductId(value){if(typeof value!=="string"||value.length===0)return null;if(/^[0-9]{6,}$/.test(value))return value;var match=value.match(/(?:product(?:_|-)?id|source(?:_|-)?entity(?:_|-)?id)["'=:\s]+([0-9]{6,})/i);return match?match[1]:null}function extractProductId(start){for(var node=start;node&&node!==document.body;node=node.parentElement){for(var i=0;i<ATTR_NAMES.length;i++){var attrValue=node.getAttribute&&node.getAttribute(ATTR_NAMES[i]);var attrProductId=readProductId(attrValue);if(attrProductId)return attrProductId}var dataset=node.dataset||null;if(dataset){for(var j=0;j<DATASET_KEYS.length;j++){var dataValue=dataset[DATASET_KEYS[j]];var dataProductId=readProductId(dataValue);if(dataProductId)return dataProductId}}}return null}function isInlineMediaSlotElement(node){return !!(node&&node.getAttribute&&node.getAttribute("data-clippy-inline-media-slot")!==null)}function findInlineMediaSlot(start){for(var node=start;node&&node!==document.body;node=node.parentElement){if(isInlineMediaSlotElement(node))return node}return null}function readInlineMediaUrl(node){if(!node)return null;return node.getAttribute&&((node.getAttribute("data-clippy-inline-media-url")||node.getAttribute("data-url")||node.getAttribute("data_url")))||node.href||null}function stripHash(url){return String(url).replace(/#.*$/,"")}function urlsMatch(a,b){if(!a||!b)return false;try{return stripHash(new URL(a,loc).href)===stripHash(new URL(b,loc).href)}catch(_){return stripHash(a)===stripHash(b)}}function isFirstPartyReelUrl(value){try{var url=new URL(value,loc);if(url.protocol!=="https:")return false;var host=url.hostname.toLowerCase();var supported=host==="instagram.com"||host.endsWith(".instagram.com")||host==="facebook.com"||host.endsWith(".facebook.com");return supported&&/\/reels?\//i.test(url.pathname)}catch(_){return false}}function isInlineMediaUrlClick(node,href){var slot=findInlineMediaSlot(node);if(!slot)return false;var slotUrl=readInlineMediaUrl(slot);if(slotUrl)return urlsMatch(href,slotUrl);return isFirstPartyReelUrl(href)}function findDataHref(start){for(var node=start;node&&node!==document.body;node=node.parentElement){if(node.getAttribute){var href=node.getAttribute("data-href")||node.getAttribute("data-url");if(href)return{href:href,node:node}}}return null}var nativeOpen=window.open;window.open=function(url){if(parent!==window&&typeof url==="string"&&/^https?:\/\//.test(url)){if(navigator.userActivation&&navigator.userActivation.isActive)parent.postMessage({type:"ecto:usercontent-link-click",href:url},"*");return null}return nativeOpen?nativeOpen.apply(window,arguments):null};document.addEventListener("click",function(e){var target=e.target instanceof Element?e.target:null;if(!target)return;if(parent===window)return;var a=target.closest?target.closest("a[href]"):null;if(a&&a.href&&/^https?:\/\//.test(a.href)&&a.href.replace(/#.*$/,"")!==loc){if(isInlineMediaUrlClick(a,a.href))return;var productId=extractProductId(target)||extractProductId(a);if(productId){e.preventDefault();parent.postMessage({type:"ecto-artifact-link-click",productId:productId},"*");return}e.preventDefault();parent.postMessage({type:"ecto:usercontent-link-click",href:a.href},"*");return}var dataHref=findDataHref(target);if(dataHref&&/^https?:\/\//.test(dataHref.href)&&dataHref.href.replace(/#.*$/,"")!==loc){if(isInlineMediaUrlClick(dataHref.node,dataHref.href))return;e.preventDefault();parent.postMessage({type:"ecto:usercontent-link-click",href:dataHref.href},"*")}},true)})();</script><script>(function(){var FOCUS_TYPE="ecto:artifact-focus-request";var CLOSE_TYPE="ecto:artifact-close-request";function focusArtifactDocument(){var body=document.body;if(!body)return;try{window.focus();}catch(e){}if(!body.hasAttribute("tabindex"))body.setAttribute("tabindex","-1");try{body.focus({preventScroll:true});}catch(e){try{body.focus();}catch(e2){}}}window.addEventListener("message",function(event){if(event.source!==window.parent)return;var data=event.data;if(!data||typeof data!=="object"||data.type!==FOCUS_TYPE)return;if(document.readyState==="loading"){document.addEventListener("DOMContentLoaded",focusArtifactDocument,{once:true});return;}focusArtifactDocument();});window.addEventListener("keydown",function(event){if(event.key!=="Escape")return;window.setTimeout(function(){if(event.defaultPrevented)return;window.parent.postMessage({type:CLOSE_TYPE},"*");},0);});})();</script></body>
 </html>
