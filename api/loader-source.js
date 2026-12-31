@@ -35,6 +35,9 @@ export default async function handler(req, res) {
       loader: { ...publicLoader(loader), enablePrint },
       source,
       enablePrint,
+      sourceVersion: loader.sourceVersion || null,
+      sourceHash: loader.sourceHash || null,
+      updatedAt: loader.updatedAt || null,
     });
   } catch (error) {
     return sendError(
