@@ -30,6 +30,7 @@ const gameSupportButton = document.getElementById("gameSupportButton");
 const gameSupportSummary = document.getElementById("gameSupportSummary");
 const gameSupportPanel = document.getElementById("gameSupportPanel");
 const loaderMainSource = document.getElementById("loaderMainSource");
+const enablePrintToggle = document.getElementById("enablePrintToggle");
 const loaderError = document.getElementById("loaderError");
 const cancelLoader = document.getElementById("cancelLoader");
 const saveLoader = document.getElementById("saveLoader");
@@ -64,6 +65,8 @@ let publishingProject = false;
 let editingProjectId = null;
 let loaderProjectId = null;
 let editingLoaderId = null;
+let editingLoaderSourceLoaded = true;
+const ENABLE_PRINT_OFF_MARKER = "--[[luau-pro-enable-print:false]]";
 let savingLoader = false;
 let allLoaderProjectId = null;
 let customIdTarget = null;
@@ -787,11 +790,13 @@ function closeProjectPage() {
 function openCreateLoader(project) {
   loaderProjectId = project.id;
   editingLoaderId = null;
+  editingLoaderSourceLoaded = true;
   loaderTitle.textContent = "Create Loader";
   loaderDescription.textContent = "Loader for " + project.name + ". Choose game support, then add main.lua.";
   loaderName.value = "";
   loaderMainSource.value = "";
   loaderMainSource.placeholder = "-- main.lua";
+  if (enablePrintToggle) enablePrintToggle.checked = true;
   setupGameSupport(project);
   setButtonContent(saveLoader, "plus", "Create Loader");
   showElement(loaderPage);
@@ -800,26 +805,45 @@ function openCreateLoader(project) {
   loaderName.focus();
 }
 
-function openEditLoader(project, loader) {
+async function openEditLoader(project, loader) {
   loaderProjectId = project.id;
   editingLoaderId = loader.id;
+  editingLoaderSourceLoaded = typeof loader.source === "string";
   loaderTitle.textContent = "Edit Loader";
-  loaderDescription.textContent = "The current source is hidden so your original main stays private. Leave main.lua empty if you only want to change the name or game support.";
+  loaderDescription.textContent = "Edit the name, game support, main.lua, and print setting.";
   loaderName.value = loader.name;
-  loaderMainSource.value = "";
-  loaderMainSource.placeholder = "Paste the new main.lua here";
+  loaderMainSource.value = typeof loader.source === "string" ? loader.source : "";
+  loaderMainSource.placeholder = editingLoaderSourceLoaded ? "-- main.lua" : "Loading main.lua...";
+  if (enablePrintToggle) enablePrintToggle.checked = loader.enablePrint !== false;
   setupGameSupport(project, loader);
   setButtonContent(saveLoader, "save", "Save");
   showElement(loaderPage);
   loaderError.textContent = "";
   refreshIcons();
   loaderName.focus();
+  if (editingLoaderSourceLoaded) return;
+  saveLoader.disabled = true;
+  try {
+    const response = await fetch("/api/loader-source?id=" + encodeURIComponent(loader.id));
+    const data = await readJson(response);
+    if (editingLoaderId !== loader.id) return;
+    loaderMainSource.value = typeof data.source === "string" ? data.source : "";
+    loaderMainSource.placeholder = "-- main.lua";
+    if (enablePrintToggle) enablePrintToggle.checked = data.enablePrint !== false;
+    editingLoaderSourceLoaded = true;
+  } catch (error) {
+    if (editingLoaderId !== loader.id) return;
+    loaderError.textContent = "Could not load the current main.lua. " + error.message;
+  } finally {
+    if (editingLoaderId === loader.id) saveLoader.disabled = false;
+  }
 }
 
 function closeLoaderPage() {
   hideElement(loaderPage);
   loaderProjectId = null;
   editingLoaderId = null;
+  editingLoaderSourceLoaded = true;
   loaderError.textContent = "";
   hideElement(gameSupportPanel);
 }
@@ -939,17 +963,28 @@ async function publishProject() {
 async function saveLoaderItem() {
   if (savingLoader || !loaderProjectId) return;
   const name = loaderName.value.trim();
-  const source = loaderMainSource.value;
+  const rawSource = loaderMainSource.value;
   if (!name) {
     loaderError.textContent = "Loader name is required.";
     loaderName.focus();
     return;
   }
-  if (!editingLoaderId && !source.trim()) {
+  if (editingLoaderId && !editingLoaderSourceLoaded) {
+    loaderError.textContent = "Current main.lua is not loaded yet.";
+    return;
+  }
+  if (!rawSource.trim()) {
     loaderError.textContent = "main.lua is required.";
     loaderMainSource.focus();
     return;
   }
+  const cleanSource = rawSource.startsWith(ENABLE_PRINT_OFF_MARKER)
+    ? rawSource.slice(ENABLE_PRINT_OFF_MARKER.length).replace(/^\r?\n/, "")
+    : rawSource;
+  const enablePrint = enablePrintToggle ? enablePrintToggle.checked : true;
+  const source = enablePrint
+    ? cleanSource
+    : ENABLE_PRINT_OFF_MARKER + "\n" + cleanSource;
   let support;
   try {
     support = collectGameSupport();
@@ -971,6 +1006,7 @@ async function saveLoaderItem() {
         projectId: loaderProjectId,
         name,
         source,
+        enablePrint,
         ...support,
       }),
     });
