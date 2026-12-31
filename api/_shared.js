@@ -1,5 +1,5 @@
 // Shared server helpers for the loader API and file route.
-import { createHash, createHmac, randomBytes, timingSafeEqual } from "node:crypto";
+import { randomBytes } from "node:crypto";
 
 export const SITE_URL = "https://luau-pro.vercel.app";
 
@@ -127,139 +127,236 @@ export function escapeHtml(value) {
     .replaceAll("'", "&#39;");
 }
 
-function protectionSecret() {
-  return (
-    process.env.PROTECTION_SECRET ||
-    process.env.BLOB_READ_WRITE_TOKEN ||
-    process.env.BLOB_STORE_ID ||
-    "luau-pro-local-dev-secret"
-  );
-}
+// Daftar nama fungsi UNC klasik yang dicek keberadaannya di executor.
+const UNC_FUNCTIONS = [
+  "checkcaller", "clonefunction", "hookfunction", "hookmetamethod",
+  "iscclosure", "islclosure", "loadstring", "newcclosure",
+  "debug.getconstant", "debug.getconstants", "debug.getproto", "debug.getprotos",
+  "debug.getstack", "debug.getupvalue", "debug.getupvalues", "debug.setconstant",
+  "debug.setstack", "debug.setupvalue", "cleardrawcache", "getrenderproperty",
+  "isrenderobj", "setrenderproperty", "base64decode", "base64encode",
+  "lz4compress", "lz4decompress", "getgc", "getgenv",
+  "getrenv", "appendfile", "delfile", "delfolder",
+  "getcustomasset", "isfile", "isfolder", "listfiles",
+  "loadfile", "makefolder", "readfile", "writefile",
+  "cloneref", "compareinstances", "fireclickdetector", "fireproximityprompt",
+  "firetouchinterest", "getcallbackvalue", "gethui", "getinstances",
+  "getnilinstances", "getnamecallmethod", "getrawmetatable", "isreadonly",
+  "setrawmetatable", "setreadonly", "identifyexecutor", "request",
+  "gethiddenproperty", "getthreadidentity", "isscriptable", "sethiddenproperty",
+  "setscriptable", "setthreadidentity", "getcallingscript", "getloadedmodules",
+  "getrunningscripts", "getscriptbytecode", "getscriptclosure", "getscripthash",
+  "getscripts", "getsenv", "getconnections", "cache.invalidate",
+  "cache.iscached", "cache.replace", "crypt.encrypt", "crypt.decrypt",
+  "crypt.generatebytes", "crypt.generatekey", "crypt.hash", "Drawing.new",
+  "setclipboard", "queue_on_teleport", "WebSocket.connect",
+];
 
-// Key otomatis dibuat server tiap unlock. Dev dan user tidak perlu
-// setting apa-apa, dan key ini tidak disimpan di loader.
-export function createAutoKeyId() {
-  return "auto-" + inviteId(12);
-}
+// Daftar fungsi yang aktif dites sUNC. Di loader dicek keberadaannya saja,
+const SUNC_FUNCTIONS = [
+  "checkcaller", "clonefunction", "getfunctionhash", "hookfunction",
+  "hookmetamethod", "iscclosure", "isexecutorclosure", "islclosure",
+  "loadstring", "newcclosure", "restorefunction", "debug.getconstant",
+  "debug.getconstants", "debug.getproto", "debug.getprotos", "debug.getstack",
+  "debug.getupvalue", "debug.getupvalues", "debug.setconstant", "debug.setstack",
+  "debug.setupvalue", "cleardrawcache", "getrenderproperty", "isrenderobj",
+  "setrenderproperty", "base64decode", "base64encode", "lz4compress",
+  "lz4decompress", "filtergc", "getgc", "getgenv",
+  "getreg", "getrenv", "appendfile", "delfile",
+  "delfolder", "getcustomasset", "isfile", "isfolder",
+  "listfiles", "loadfile", "makefolder", "readfile",
+  "writefile", "cloneref", "compareinstances", "fireclickdetector",
+  "fireproximityprompt", "firetouchinterest", "getcallbackvalue", "gethui",
+  "getinstances", "getnilinstances", "getnamecallmethod", "getrawmetatable",
+  "isreadonly", "setrawmetatable", "setreadonly", "identifyexecutor",
+  "request", "gethiddenproperty", "getthreadidentity", "isscriptable",
+  "sethiddenproperty", "setscriptable", "setthreadidentity", "getcallingscript",
+  "getloadedmodules", "getrunningscripts", "getscriptbytecode", "getscriptclosure",
+  "getscriptfromthread", "getscripthash", "getscripts", "getsenv",
+  "firesignal", "getconnections", "replicatesignal",
+];
+// bukan tes perilaku resmi sUNC yang berat dan cuma jalan di game testing.
 
-function minuteBucket(nowSeconds) {
-  return Math.floor(nowSeconds / 60);
-}
-
-function minuteSigningKey(bucket) {
-  return createHmac("sha256", protectionSecret())
-    .update("luau-pro-unlock-token:" + bucket)
-    .digest();
-}
-
-function signUnlockToken(loader, expiry, bucket, keyId, tokenId) {
-  return createHmac("sha256", minuteSigningKey(bucket))
-    .update(
-      loader.proId +
-        "." +
-        loader.mainId +
-        "." +
-        expiry +
-        "." +
-        bucket +
-        "." +
-        keyId +
-        "." +
-        tokenId
-    )
-    .digest("base64url");
-}
-
-// Token unlock keluar otomatis dari server. Hidup 60 detik,
-// kunci tanda tangannya ganti tiap menit, dan tokennya beda tiap unlock.
-export function createUnlockToken(loader, autoKeyId, ttlSeconds = 60) {
-  const now = Math.floor(Date.now() / 1000);
-  const expiry = now + ttlSeconds;
-  const bucket = minuteBucket(now);
-  const tokenId = randomBytes(15).toString("base64url");
-  return (
-    expiry +
-    "." +
-    bucket +
-    "." +
-    autoKeyId +
-    "." +
-    tokenId +
-    "." +
-    signUnlockToken(loader, expiry, bucket, autoKeyId, tokenId)
-  );
-}
-
-export function verifyUnlockToken(loader, token) {
-  const [expiryText, bucketText, keyId, tokenId, signature] = String(
-    token || ""
-  ).split(".");
-  const expiry = Number(expiryText);
-  const bucket = Number(bucketText);
-  if (!Number.isInteger(expiry) || !Number.isInteger(bucket)) return null;
-  if (!keyId || !tokenId || !signature) return null;
-
-  const now = Math.floor(Date.now() / 1000);
-  if (expiry < now) return null;
-
-  const currentBucket = minuteBucket(now);
-  const inGrace = bucket === currentBucket - 1 && now % 60 < 15;
-  if (bucket !== currentBucket && !inGrace) return null;
-
-  const expected = signUnlockToken(loader, expiry, bucket, keyId, tokenId);
-  const givenBuffer = Buffer.from(signature);
-  const expectedBuffer = Buffer.from(expected);
+export function executorIdentityFromData(data = {}) {
+  const name = String(data.executor || data.executorName || "")
+    .replace(/[^\w .-]+/g, "")
+    .trim()
+    .slice(0, 64);
+  const version = String(data.version || data.executorVersion || "")
+    .replace(/[^\w .-]+/g, "")
+    .trim()
+    .slice(0, 64);
+  const unc = Number(data.unc);
+  const sunc = Number(data.sunc);
   if (
-    givenBuffer.length !== expectedBuffer.length ||
-    !timingSafeEqual(givenBuffer, expectedBuffer)
+    !name ||
+    !Number.isFinite(unc) ||
+    !Number.isFinite(sunc) ||
+    unc < 90 ||
+    sunc < 90 ||
+    unc > 100 ||
+    sunc > 100
   ) {
     return null;
   }
-
-  return { expiry, bucket, keyId, tokenId };
+  return { name, version, unc, sunc };
 }
 
-// Satu token boleh ambil ciphertext sekali dan kunci decrypt sekali.
-// Purpose-nya dipisah biar dua langkah itu nggak saling makan.
-export function unlockTokenUseKey(loader, token, purpose) {
-  if (!verifyUnlockToken(loader, token)) return null;
-  return createHash("sha256")
-    .update(loader.proId + "." + loader.mainId + "." + purpose + "." + token)
-    .digest("hex");
+function luaFunctionList(functions) {
+  return functions.map((name) => JSON.stringify(name)).join(", ");
 }
 
-// Kunci decrypt beda tiap menit dan beda tiap unlock, karena diikat ke
-// bucket menit, sesi otomatis, dan tokenId. Kunci ini nggak nempel di proA.
-export function minuteKeyForUnlock(loader, parsedToken) {
-  return createHmac("sha256", protectionSecret())
-    .update(
-      "luau-pro-minute-decrypt-key:" +
-        parsedToken.bucket +
-        ":" +
-        loader.proId +
-        ":" +
-        loader.mainId +
-        ":" +
-        parsedToken.keyId +
-        ":" +
-        parsedToken.tokenId
-    )
-    .digest("hex");
+// Identitas executor dicek di proB dan proA. Executor harus punya
+// identifyexecutor dan fungsi UNC serta sUNC minimal 90 persen.
+function executorIdentityLua() {
+  return `local EXECUTOR = (function()
+    local envs = {}
+    local function addEnv(env)
+        if type(env) == "table" then
+            envs[#envs + 1] = env
+        end
+    end
+    if type(getgenv) == "function" then
+        local okEnv, env = pcall(getgenv)
+        if okEnv then
+            addEnv(env)
+        end
+    end
+    addEnv(_G)
+    if type(getfenv) == "function" then
+        local okEnv, env = pcall(getfenv, 0)
+        if okEnv then
+            addEnv(env)
+        end
+    end
+
+    local aliases = {
+        base64decode = { "crypt.base64decode" },
+        base64encode = { "crypt.base64encode" },
+        lz4compress = { "crypt.lz4compress" },
+        lz4decompress = { "crypt.lz4decompress" },
+        identifyexecutor = { "getexecutorname" },
+        getthreadidentity = { "getidentity", "getthreadcontext" },
+        setthreadidentity = { "setidentity", "setthreadcontext" },
+        request = {
+            "http_request",
+            "syn.request",
+            "fluxus.request",
+            "http.request",
+        },
+    }
+
+    local function resolvePath(path)
+        for _, env in ipairs(envs) do
+            local current = env
+            local found = true
+            for part in string.gmatch(path, "[^.]+") do
+                if type(current) ~= "table" and type(current) ~= "userdata" then
+                    found = false
+                    break
+                end
+                local okValue, value = pcall(function()
+                    return current[part]
+                end)
+                if not okValue or value == nil then
+                    found = false
+                    break
+                end
+                current = value
+            end
+            if found and type(current) == "function" then
+                return current
+            end
+        end
+        return nil
+    end
+
+    local function resolve(name)
+        if name == "loadstring" and type(loadstring) == "function" then
+            return loadstring
+        end
+        local fn = resolvePath(name)
+        if fn then
+            return fn
+        end
+        local list = aliases[name]
+        if list then
+            for _, alias in ipairs(list) do
+                fn = resolvePath(alias)
+                if fn then
+                    return fn
+                end
+            end
+        end
+        return nil
+    end
+
+    local identify = resolve("identifyexecutor")
+    if not identify then
+        fail("executor identity is not supported")
+    end
+    local okIdentity, name, version = pcall(identify)
+    if okIdentity and type(name) == "table" then
+        version = name.version or name.Version
+        name = name.name or name.Name
+    end
+    if not okIdentity or type(name) ~= "string" then
+        fail("executor identity is not supported")
+    end
+    name = name:gsub("[^%w %-%._]", ""):gsub("^%s+", ""):gsub("%s+$", "")
+    version = tostring(version or "")
+        :gsub("[^%w %-%._]", "")
+        :gsub("^%s+", "")
+        :gsub("%s+$", "")
+    if name == "" then
+        fail("executor identity is not supported")
+    end
+
+    local function score(functions)
+        local found = 0
+        for _, functionName in ipairs(functions) do
+            if resolve(functionName) then
+                found = found + 1
+            end
+        end
+        return math.floor((found / #functions) * 1000 + 0.5) / 10
+    end
+
+    local unc = score({ ${luaFunctionList(UNC_FUNCTIONS)} })
+    local sunc = score({ ${luaFunctionList(SUNC_FUNCTIONS)} })
+    if unc < 90 or sunc < 90 then
+        fail(
+            "executor UNC/sUNC support must be 90% or above (UNC "
+                .. unc
+                .. "%, sUNC "
+                .. sunc
+                .. "%)"
+        )
+    end
+
+    return {
+        name = name,
+        version = version,
+        unc = unc,
+        sunc = sunc,
+    }
+end)()
+`;
 }
 
-function watermarkMark(keyId) {
-  return [...Buffer.from(String(keyId), "utf8")]
+function watermarkMark(sessionId) {
+  return [...Buffer.from(String(sessionId), "utf8")]
     .map((byte) => byte.toString(2).padStart(8, "0"))
     .join("")
     .replaceAll("0", "\u200b")
     .replaceAll("1", "\u200c");
 }
 
-// Watermark per sesi unlock otomatis. Ada yang kelihatan biar gampang cek,
+// Watermark per sesi run. Ada yang kelihatan biar gampang cek,
 // ada juga mark tidak kelihatan di comment buat dump mentah.
-export function watermarkSource(source, keyId) {
-  const mark = watermarkMark(keyId);
-  const header = "-- luau-pro session " + keyId + "\n--" + mark + "\n";
+export function watermarkSource(source, sessionId) {
+  const mark = watermarkMark(sessionId);
+  const header = "-- luau-pro session " + sessionId + "\n--" + mark + "\n";
   const text = String(source || "");
   const directive = text.match(/^--!(?:strict|nonstrict|nocheck)[^\n]*\n/);
   const body = directive
@@ -268,36 +365,8 @@ export function watermarkSource(source, keyId) {
   return body + "\n--" + mark + "\n";
 }
 
-export function rc4Crypt(data, key) {
-  const state = Array.from({ length: 256 }, (_, index) => index);
-  let j = 0;
-  for (let i = 0; i < 256; i += 1) {
-    j = (j + state[i] + key[i % key.length]) % 256;
-    [state[i], state[j]] = [state[j], state[i]];
-  }
-
-  const output = Buffer.alloc(data.length);
-  let a = 0;
-  let b = 0;
-  for (let i = 0; i < data.length; i += 1) {
-    a = (a + 1) % 256;
-    b = (b + state[a]) % 256;
-    [state[a], state[b]] = [state[b], state[a]];
-    output[i] = data[i] ^ state[(state[a] + state[b]) % 256];
-  }
-  return output;
-}
-
-export function encryptSource(source, minuteKeyHex) {
-  return rc4Crypt(
-    Buffer.from(String(source || ""), "utf8"),
-    Buffer.from(minuteKeyHex, "hex")
-  ).toString("base64");
-}
-
-// proA.lua tidak bawa token dan tidak bawa kunci decrypt.
-// Dia minta key otomatis ke server, ambil ciphertext,
-// minta kunci menit ini, decrypt, terus run. User tidak setting key.
+// proA.lua cek identitas executor, ambil main.lua dari server,
+// terus run. Tidak ada token dan tidak ada kunci per menit.
 export function proASource(loader) {
   const placeIds = Array.isArray(loader.placeIds) ? loader.placeIds : [];
   const supportedPlaces = placeIds
@@ -312,7 +381,7 @@ export function proASource(loader) {
   return `-- proA.lua
 -- proId: ${loader.proId}
 local PRO_ID = "${loader.proId}"
-local UNLOCK_URL = "${SITE_URL}/api/unlock"
+local MAIN_URL = "${SITE_URL}/api/main"
 
 local function fail(message)
     error("[proA] " .. tostring(message), 0)
@@ -326,6 +395,7 @@ if typeof(loadstring) ~= "function" then
     fail("loadstring is not available")
 end
 
+${executorIdentityLua()}
 local SUPPORT_ALL = ${loader.supportAll ? "true" : "false"}
 local SUPPORTED_PLACE_IDS = { ${supportedPlaces} }
 local FALLBACK_TYPE = ${JSON.stringify(fallbackType)}
@@ -352,9 +422,9 @@ local function runFallback()
     end
 end
 
-if not SUPPORT_ALL
-    and (next(SUPPORTED_PLACE_IDS) == nil
-        or not SUPPORTED_PLACE_IDS[game.PlaceId]) then
+if (next(SUPPORTED_PLACE_IDS) ~= nil
+        and not SUPPORTED_PLACE_IDS[game.PlaceId])
+    or (not SUPPORT_ALL and next(SUPPORTED_PLACE_IDS) == nil) then
     runFallback()
     return
 end
@@ -365,29 +435,42 @@ local function urlEncode(value)
     end)
 end
 
-local function unlock(action, token)
-    local body = '{"action":"' .. action .. '","proId":"' .. PRO_ID
-        .. '","token":"' .. tostring(token or "") .. '"}'
+local function fetchMain()
+    local body = '{"proId":"' .. PRO_ID
+        .. '","placeId":"' .. tostring(game.PlaceId)
+        .. '","executor":"' .. EXECUTOR.name
+        .. '","version":"' .. EXECUTOR.version
+        .. '","unc":' .. EXECUTOR.unc
+        .. ',"sunc":' .. EXECUTOR.sunc .. '}'
     local response = nil
     local requestFunction = (syn and syn.request) or http_request or request
-        or (fluxus and fluxus.request)
+        or (fluxus and fluxus.request) or (http and http.request)
 
     if requestFunction then
         local ok, result = pcall(requestFunction, {
-            Url = UNLOCK_URL,
+            Url = MAIN_URL,
             Method = "POST",
             Headers = { ["Content-Type"] = "application/json" },
             Body = body,
         })
         if ok and result then
-            response = result.Body or result.body
+            local status = result.StatusCode or result.Status
+                or result.statusCode
+            local responseBody = result.Body or result.body
+            if type(responseBody) == "string" and responseBody ~= ""
+                and (status == nil or status == 200) then
+                response = responseBody
+            end
         end
     end
 
     if type(response) ~= "string" or response == "" then
-        local url = UNLOCK_URL .. "?action=" .. action
-            .. "&proId=" .. urlEncode(PRO_ID)
-            .. "&token=" .. urlEncode(token or "")
+        local url = MAIN_URL .. "?proId=" .. urlEncode(PRO_ID)
+            .. "&placeId=" .. urlEncode(game.PlaceId)
+            .. "&executor=" .. urlEncode(EXECUTOR.name)
+            .. "&version=" .. urlEncode(EXECUTOR.version)
+            .. "&unc=" .. urlEncode(EXECUTOR.unc)
+            .. "&sunc=" .. urlEncode(EXECUTOR.sunc)
         local ok, result = pcall(function()
             return game:HttpGet(url)
         end)
@@ -397,111 +480,15 @@ local function unlock(action, token)
     end
 
     if type(response) ~= "string" or response == "" then
-        fail("could not reach the unlock server")
+        fail("could not fetch main.lua")
     end
-
-    local lines = {}
-    for line in response:gmatch("[^\\r\\n]+") do
-        lines[#lines + 1] = line
+    if response:sub(1, 4) == "ERR\\n" then
+        fail(response:match("^ERR\\n([^\\r\\n]+)") or "main was rejected")
     end
-
-    if lines[1] ~= "OK" then
-        fail(lines[2] or "unlock was rejected")
-    end
-
-    return lines
+    return response
 end
 
-local start = unlock("start")
-local token = start[2]
-local mainUrl = start[3]
-if not token or not mainUrl then
-    fail("unlock response is broken")
-end
-
-local okCipher, ciphertext = pcall(function()
-    return game:HttpGet(mainUrl)
-end)
-if not okCipher or type(ciphertext) ~= "string" or ciphertext == ""
-    or ciphertext:find("PROTECTION_BLOCKED", 1, true) then
-    fail("could not fetch the encrypted main")
-end
-
-local keyLines = unlock("key", token)
-local minuteKeyHex = keyLines[2]
-if not minuteKeyHex then
-    fail("the server did not send this minute key")
-end
-
-local b64chars = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/"
-local b64lookup = {}
-for i = 1, #b64chars do
-    b64lookup[string.byte(b64chars, i)] = i - 1
-end
-
-local function hexDecode(hex)
-    local out = {}
-    for i = 1, #hex, 2 do
-        out[#out + 1] = tonumber(hex:sub(i, i + 1), 16)
-    end
-    return out
-end
-
-local function decryptCiphertext(data, key)
-    local state = {}
-    for i = 0, 255 do
-        state[i] = i
-    end
-    local j = 0
-    for i = 0, 255 do
-        j = (j + state[i] + key[(i % #key) + 1]) % 256
-        state[i], state[j] = state[j], state[i]
-    end
-
-    local a = 0
-    local b = 0
-    local out = {}
-    local chunk = {}
-    local buffer = 0
-    local bits = 0
-    for i = 1, #data do
-        local code = string.byte(data, i)
-        if code == 61 then
-            break
-        end
-        if code ~= 10 and code ~= 13 and code ~= 32 and code ~= 9 then
-            local value = b64lookup[code]
-            if value == nil then
-                fail("ciphertext is broken")
-            end
-            buffer = buffer * 64 + value
-            bits = bits + 6
-            if bits >= 8 then
-                bits = bits - 8
-                local byte = math.floor(buffer / (2 ^ bits)) % 256
-                buffer = buffer % (2 ^ bits)
-                a = (a + 1) % 256
-                b = (b + state[a]) % 256
-                state[a], state[b] = state[b], state[a]
-                local streamByte = state[(state[a] + state[b]) % 256]
-                chunk[#chunk + 1] = bit32.bxor(byte, streamByte)
-                if #chunk >= 1024 then
-                    out[#out + 1] = string.char(table.unpack(chunk))
-                    chunk = {}
-                end
-            end
-        end
-    end
-    if #chunk > 0 then
-        out[#out + 1] = string.char(table.unpack(chunk))
-    end
-    return table.concat(out)
-end
-
-local plain = decryptCiphertext(ciphertext, hexDecode(minuteKeyHex))
-ciphertext = nil
-minuteKeyHex = nil
-token = nil
+local plain = fetchMain()
 local enablePrint = ${loader.enablePrint === false ? "false" : "true"}
     and plain:sub(1, 1000):find(
         "--[[luau-pro-enable-print:false]]",
@@ -698,6 +685,7 @@ if type(loadstring) ~= "function" then
     fail("loadstring is not available")
 end
 
+${executorIdentityLua()}
 local function runFallback(fallbackType, fallbackText)
     if fallbackType == "kick" then
         local player = game:GetService("Players").LocalPlayer
@@ -727,10 +715,14 @@ end
 
 local placeId = tostring(game.PlaceId)
 local body = '{"projectId":"' .. PROJECT_ID
-    .. '","placeId":"' .. placeId .. '"}'
+    .. '","placeId":"' .. placeId
+    .. '","executor":"' .. EXECUTOR.name
+    .. '","version":"' .. EXECUTOR.version
+    .. '","unc":' .. EXECUTOR.unc
+    .. ',"sunc":' .. EXECUTOR.sunc .. '}'
 local response = nil
 local requestFunction = (syn and syn.request) or http_request or request
-    or (fluxus and fluxus.request)
+    or (fluxus and fluxus.request) or (http and http.request)
 
 if requestFunction then
     local ok, result = pcall(requestFunction, {
@@ -747,6 +739,10 @@ end
 if type(response) ~= "string" or response == "" then
     local url = PROB_URL .. "?projectId=" .. urlEncode(PROJECT_ID)
         .. "&placeId=" .. urlEncode(placeId)
+        .. "&executor=" .. urlEncode(EXECUTOR.name)
+        .. "&version=" .. urlEncode(EXECUTOR.version)
+        .. "&unc=" .. urlEncode(EXECUTOR.unc)
+        .. "&sunc=" .. urlEncode(EXECUTOR.sunc)
     local ok, result = pcall(function()
         return game:HttpGet(url)
     end)
