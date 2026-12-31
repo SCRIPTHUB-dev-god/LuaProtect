@@ -108,39 +108,40 @@
       <div class="docs-grid">
         <article class="docs-card glass">
           <span class="docs-step">1</span>
-          <h3>Publish a project</h3>
-          <p>Your source is stored privately on the server as <code>example-main.lua</code>. The original source is not sent back to the browser.</p>
+          <h3>Create a project</h3>
+          <p>A project has a name, a type, supported games, a fallback, and a Keyless toggle. The project itself does not hold <code>example-main.lua</code>.</p>
         </article>
 
         <article class="docs-card glass">
           <span class="docs-step">2</span>
-          <h3>Run the loadstring</h3>
-          <p>The user runs one loadstring that points to the project file.</p>
-          <code class="docs-code">loadstring(game:HttpGet("https://luau-pro.vercel.app/files/v1/example-id.lua"))()</code>
+          <h3>Create loaders inside it</h3>
+          <p>Every loader has a name, a game support dropdown, and <code>example-main.lua</code>. Game support can be one game, many games, or all games from the project. The source is stored privately on the server.</p>
         </article>
 
         <article class="docs-card glass">
           <span class="docs-step">3</span>
-          <h3>The loader checks the game</h3>
-          <p>Universal projects run in every game. One Game and Multi Game projects check <code>game.PlaceId</code> first. If the game is not supported, the fallback runs instead: Kick, Notif, Print, or Warn. Kick and Notif use the title <code>luau pro fallback</code> with your custom description.</p>
+          <h3>Run the project loadstring</h3>
+          <p>The project loadstring checks <code>game.PlaceId</code>, then runs the first loader that supports that game. If the game is not supported, the project fallback runs: Kick, Notif, Print, or Warn, with the title <code>luau pro fallback</code>.</p>
+          <code class="docs-code">loadstring(game:HttpGet("https://luau-pro.vercel.app/files/v1/example-project-id.lua"))()</code>
         </article>
 
         <article class="docs-card glass">
           <span class="docs-step">4</span>
-          <h3>The protection file unlocks the main</h3>
-          <p><code>example-protection.lua</code> asks the server for a one-time unlock token. The server sends <code>example-main.lua</code> in encrypted form, then sends a decrypt key that changes every minute.</p>
+          <h3>Or run a loader directly</h3>
+          <p>Every loader also has its own loadstring.</p>
+          <code class="docs-code">loadstring(game:HttpGet("https://luau-pro.vercel.app/files/v1/example-loader-id.lua"))()</code>
         </article>
 
         <article class="docs-card glass">
           <span class="docs-step">5</span>
-          <h3>The main runs in the executor</h3>
-          <p><code>example-protection.lua</code> decrypts <code>example-main.lua</code> in memory and runs it. Opening <code>example-id.lua</code> in a browser shows a page, not the raw source.</p>
+          <h3>The protection file unlocks the main</h3>
+          <p>With Keyless on, <code>example-protection.lua</code> asks the server for a one-time unlock token. The server sends <code>example-main.lua</code> in encrypted form, then sends a decrypt key that changes every minute. The key system is coming soon, so Keyless off still uses the automatic key for now.</p>
         </article>
 
         <article class="docs-card glass">
           <span class="docs-step">6</span>
           <h3>Edit, Custom ID, and Delete</h3>
-          <p>Edit can change the name, type, Place IDs, fallback, or source. Custom ID changes <code>example-id</code> in the loadstring. Delete removes the project and its files.</p>
+          <p>Projects and loaders can be edited and can use a Custom ID. Deleting a project deletes every loader inside it too. Opening <code>example-project-id.lua</code> or <code>example-loader-id.lua</code> in a browser shows a page, not the raw source.</p>
         </article>
       </div>
     </section>
@@ -152,13 +153,13 @@
         <span class="build-icon"><i data-lucide="folder-plus"></i></span>
         <div>
           <h2 id="buildTitle">Create Project</h2>
-          <p id="buildDescription">Add a project name, choose a type, then add main.lua.</p>
+          <p id="buildDescription">Add a project name, choose a type, then set Keyless.</p>
         </div>
       </div>
 
       <div class="field">
-        <label for="loaderName"><i data-lucide="tag"></i>Project name</label>
-        <input id="loaderName" type="text" placeholder="My project" autocomplete="off">
+        <label for="projectName"><i data-lucide="tag"></i>Project name</label>
+        <input id="projectName" type="text" placeholder="My project" autocomplete="off">
       </div>
 
       <div class="field">
@@ -204,9 +205,15 @@
         </div>
       </section>
 
-      <div class="field">
-        <label for="mainSource"><i data-lucide="file-code"></i>main.lua</label>
-        <textarea id="mainSource" spellcheck="false" placeholder="-- main.lua"></textarea>
+      <div class="keyless-row">
+        <div>
+          <label for="keylessToggle"><i data-lucide="key-round"></i>Keyless</label>
+          <p id="keylessHint">Uses the automatic key that changes every minute.</p>
+        </div>
+        <label class="switch">
+          <input id="keylessToggle" type="checkbox" checked>
+          <span class="switch-track"><span class="switch-thumb"></span></span>
+        </label>
       </div>
 
       <p id="buildError" class="build-error"></p>
@@ -216,19 +223,88 @@
           <i data-lucide="x"></i><span>Cancel</span>
         </button>
         <button id="publishButton" class="button primary" type="button">
-          <i data-lucide="rocket"></i><span>Publish</span>
+          <i data-lucide="plus"></i><span>Create</span>
         </button>
       </div>
     </div>
   </section>
 
-  <section id="customIdPage" class="build-overlay" hidden aria-labelledby="customIdTitle">
+  <section id="loaderPage" class="build-overlay loader-overlay" hidden aria-labelledby="loaderTitle">
+    <div class="build-sheet glass">
+      <div class="build-head">
+        <span class="build-icon"><i data-lucide="rocket"></i></span>
+        <div>
+          <h2 id="loaderTitle">Create Loader</h2>
+          <p id="loaderDescription">Add a loader name, choose game support, then add main.lua.</p>
+        </div>
+      </div>
+
+      <div class="field">
+        <label for="loaderName"><i data-lucide="tag"></i>Loader name</label>
+        <input id="loaderName" type="text" placeholder="My loader" autocomplete="off">
+      </div>
+
+      <div class="field">
+        <label><i data-lucide="gamepad-2"></i>Game support</label>
+        <div id="supportDropdown" class="support-dropdown">
+          <button id="gameSupportButton" class="support-button" type="button" aria-expanded="false">
+            <span id="gameSupportSummary">All games</span>
+            <i data-lucide="chevron-down"></i>
+          </button>
+          <div id="gameSupportPanel" class="support-panel" hidden></div>
+        </div>
+        <small class="field-hint">Choose one game, many games, or all games from this project.</small>
+      </div>
+
+      <div class="field">
+        <label for="loaderMainSource"><i data-lucide="file-code"></i>main.lua</label>
+        <textarea id="loaderMainSource" spellcheck="false" placeholder="-- main.lua"></textarea>
+      </div>
+
+      <p id="loaderError" class="build-error"></p>
+
+      <div class="build-actions">
+        <button id="cancelLoader" class="button ghost" type="button">
+          <i data-lucide="x"></i><span>Cancel</span>
+        </button>
+        <button id="saveLoader" class="button primary" type="button">
+          <i data-lucide="plus"></i><span>Create Loader</span>
+        </button>
+      </div>
+    </div>
+  </section>
+
+  <section id="allLoaderPage" class="build-overlay all-loader-overlay" hidden aria-labelledby="allLoaderTitle">
+    <div class="build-sheet glass all-loader-sheet">
+      <div class="build-head">
+        <span class="build-icon"><i data-lucide="layers"></i></span>
+        <div>
+          <h2 id="allLoaderTitle">All Loader</h2>
+          <p id="allLoaderSubtitle">Loaders in this project.</p>
+        </div>
+        <button id="closeAllLoaderTop" class="menu-close all-loader-close" type="button" aria-label="Close all loader">
+          <i data-lucide="x"></i>
+        </button>
+      </div>
+
+      <section id="allLoaderEmpty" class="empty" hidden></section>
+      <section id="allLoaderList" class="all-loader-list"></section>
+
+      <div class="build-actions">
+        <button id="closeAllLoader" class="button ghost" type="button">
+          <i data-lucide="x"></i><span>Close</span>
+        </button>
+      </div>
+    </div>
+  </section>
+
+  <section id="customIdPage" class="build-overlay custom-overlay" hidden aria-labelledby="customIdTitle">
     <div class="build-sheet glass custom-sheet">
       <div class="build-head">
         <span class="build-icon"><i data-lucide="fingerprint"></i></span>
         <div>
           <h2 id="customIdTitle">Custom ID</h2>
-          <p>This ID appears in the loadstring.</p>
+          <p id="customIdDescription">This ID appears in the loadstring.</p>
         </div>
       </div>
 
