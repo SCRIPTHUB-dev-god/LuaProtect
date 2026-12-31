@@ -351,8 +351,9 @@ local function runFallback()
     end
 end
 
-if (not SUPPORT_ALL and next(SUPPORTED_PLACE_IDS) == nil)
-    or (next(SUPPORTED_PLACE_IDS) ~= nil and not SUPPORTED_PLACE_IDS[game.PlaceId]) then
+if not SUPPORT_ALL
+    and (next(SUPPORTED_PLACE_IDS) == nil
+        or not SUPPORTED_PLACE_IDS[game.PlaceId]) then
     runFallback()
     return
 end
@@ -558,32 +559,53 @@ if not hookEnv then
     hookEnv = _G
 end
 
-if type(hookmetamethod) == "function"
-    and not hookEnv["luau-pro-loadlocalasset-hook"] then
-    local oldIndex = nil
-    local function indexHook(self, key)
-        if key == "LoadLocalAsset"
-            and (type(checkcaller) ~= "function" or checkcaller()) then
-            local okClass, className = pcall(oldIndex, self, "ClassName")
-            if okClass and className == "InsertService" then
-                return loadLocalAssetFallback
-            end
-        end
-        return oldIndex(self, key)
-    end
-    if type(newcclosure) == "function" then
-        local okClosure, closure = pcall(newcclosure, indexHook)
-        if okClosure and type(closure) == "function" then
-            indexHook = closure
-        end
-    end
-    local okHook, hookResult = pcall(function()
-        return hookmetamethod(game, "__index", indexHook)
+if not hookEnv["luau-pro-loadlocalasset-hook-v2"] then
+    local okHookFunction = false
+    local okIndexHook = false
+    local okService, insertService = pcall(function()
+        return game:GetService("InsertService")
     end)
-    if okHook and type(hookResult) == "function" then
-        oldIndex = hookResult
-        hookEnv["luau-pro-loadlocalasset-hook"] = true
+    if okService and insertService and type(hookfunction) == "function" then
+        local okMethod, loadLocalAssetMethod = pcall(function()
+            return insertService.LoadLocalAsset
+        end)
+        if okMethod and type(loadLocalAssetMethod) == "function" then
+            local okHook = pcall(
+                hookfunction,
+                loadLocalAssetMethod,
+                loadLocalAssetFallback
+            )
+            okHookFunction = okHook
+        end
     end
+    if type(hookmetamethod) == "function" then
+        local oldIndex = nil
+        local function indexHook(self, key)
+            if key == "LoadLocalAsset" then
+                local okClass, className = pcall(oldIndex, self, "ClassName")
+                if okClass and className == "InsertService" then
+                    return loadLocalAssetFallback
+                end
+            end
+            return oldIndex(self, key)
+        end
+        local okHook, hookResult = pcall(function()
+            return hookmetamethod(game, "__index", indexHook)
+        end)
+        if okHook and type(hookResult) == "function" then
+            oldIndex = hookResult
+            okIndexHook = true
+        end
+    end
+    if okHookFunction or okIndexHook then
+        hookEnv["luau-pro-loadlocalasset-hook-v2"] = true
+    end
+    print(
+        "[luau-pro] LoadLocalAsset fix hookfunction="
+            .. tostring(okHookFunction)
+            .. " index="
+            .. tostring(okIndexHook)
+    )
 end
 
 return mainFunction()
@@ -593,100 +615,145 @@ return mainFunction()
 
 // Project loadstring: checks the game, then runs the first loader
 // that supports this Place ID. Loader loadstrings still work directly.
-export function projectSource(project, loaders = []) {
-  const placeIds = Array.isArray(project.placeIds) ? project.placeIds : [];
-  const supportedPlaces = placeIds
-    .filter((placeId) => /^\d+$/.test(String(placeId)))
-    .map((placeId) => "[" + String(placeId) + "] = true")
-    .join(", ");
-  const fallbackType = ["kick", "notif", "print", "warn"].includes(project.fallbackType)
-    ? project.fallbackType
-    : "kick";
-  const fallbackText = String(project.fallbackText || "This game is not supported.");
-  const sortedLoaders = [...loaders].sort((a, b) => {
+export function selectProjectLoader(project, loaders = [], placeId) {
+  const currentPlaceId = String(placeId || "");
+  if (!/^\d+$/.test(currentPlaceId)) return null;
+  const projectPlaces = (Array.isArray(project?.placeIds) ? project.placeIds : [])
+    .map(String)
+    .filter((id) => /^\d+$/.test(id));
+  if (projectPlaces.length && !projectPlaces.includes(currentPlaceId)) {
+    return null;
+  }
+  const sorted = [...loaders].sort((a, b) => {
     const supportOrder =
       Number(Boolean(a.supportAll)) - Number(Boolean(b.supportAll));
     if (supportOrder !== 0) return supportOrder;
     return String(b.createdAt || "").localeCompare(String(a.createdAt || ""));
   });
-  const loaderEntries = sortedLoaders
-    .map((loader) => {
+  return (
+    sorted.find((loader) => {
+      if (loader.supportAll) return true;
       const places = (Array.isArray(loader.placeIds) ? loader.placeIds : [])
-        .filter((placeId) => /^\d+$/.test(String(placeId)))
-        .map((placeId) => "[" + String(placeId) + "] = true")
-        .join(", ");
-      return (
-        '    { url = "' + SITE_URL + "/files/v1/" + (loader.proId || loader.id) +
-        '.lua", supportAll = ' + (loader.supportAll ? "true" : "false") +
-        ", places = { " + places + " } },"
-      );
-    })
-    .join("\n");
-
-  return `-- project.lua
--- projectId: ${project.id}
-local SUPPORTED_PLACE_IDS = { ${supportedPlaces} }
-local FALLBACK_TYPE = ${JSON.stringify(fallbackType)}
-local FALLBACK_TEXT = ${JSON.stringify(fallbackText)}
-local LOADERS = {
-${loaderEntries}
+        .map(String);
+      return places.includes(currentPlaceId);
+    }) || null
+  );
 }
 
-local function runFallback()
-    if FALLBACK_TYPE == "kick" then
+export function proBSource(project) {
+  return `-- proB.lua
+-- projectId: ${project.id}
+local PROJECT_ID = ${JSON.stringify(String(project.id))}
+local PROB_URL = "${SITE_URL}/api/prob"
+
+local function fail(message)
+    error("[proB] " .. tostring(message), 0)
+end
+
+if type(loadstring) ~= "function" then
+    fail("loadstring is not available")
+end
+
+local function runFallback(fallbackType, fallbackText)
+    if fallbackType == "kick" then
         local player = game:GetService("Players").LocalPlayer
         if player then
-            player:Kick("luau pro fallback\\n" .. FALLBACK_TEXT)
+            player:Kick("luau pro fallback\\n" .. fallbackText)
         end
-    elseif FALLBACK_TYPE == "notif" then
+    elseif fallbackType == "notif" then
         pcall(function()
             game:GetService("StarterGui"):SetCore("SendNotification", {
                 Title = "luau pro fallback",
-                Text = FALLBACK_TEXT,
+                Text = fallbackText,
                 Duration = 5,
             })
         end)
-    elseif FALLBACK_TYPE == "print" then
-        print(FALLBACK_TEXT)
-    elseif FALLBACK_TYPE == "warn" then
-        warn(FALLBACK_TEXT)
-    end
-end
-
-if next(SUPPORTED_PLACE_IDS) ~= nil and not SUPPORTED_PLACE_IDS[game.PlaceId] then
-    runFallback()
-    return
-end
-
-local selectedUrl = nil
-for _, loader in ipairs(LOADERS) do
-    if loader.supportAll or loader.places[game.PlaceId] then
-        selectedUrl = loader.url
-        break
-    end
-end
-
-if not selectedUrl then
-    if next(SUPPORTED_PLACE_IDS) == nil then
-        warn("[luau-pro] No loader in this project yet.")
+    elseif fallbackType == "print" then
+        print(fallbackText)
     else
-        runFallback()
+        warn(fallbackText)
     end
+end
+
+local function urlEncode(value)
+    return tostring(value):gsub("[^%w%-_%.~]", function(char)
+        return string.format("%%%02X", string.byte(char))
+    end)
+end
+
+local placeId = tostring(game.PlaceId)
+local body = '{"projectId":"' .. PROJECT_ID
+    .. '","placeId":"' .. placeId .. '"}'
+local response = nil
+local requestFunction = (syn and syn.request) or http_request or request
+    or (fluxus and fluxus.request)
+
+if requestFunction then
+    local ok, result = pcall(requestFunction, {
+        Url = PROB_URL,
+        Method = "POST",
+        Headers = { ["Content-Type"] = "application/json" },
+        Body = body,
+    })
+    if ok and result then
+        response = result.Body or result.body
+    end
+end
+
+if type(response) ~= "string" or response == "" then
+    local url = PROB_URL .. "?projectId=" .. urlEncode(PROJECT_ID)
+        .. "&placeId=" .. urlEncode(placeId)
+    local ok, result = pcall(function()
+        return game:HttpGet(url)
+    end)
+    if ok then
+        response = result
+    end
+end
+
+if type(response) ~= "string" or response == "" then
+    fail("could not reach the proB server")
+end
+
+local lines = {}
+for line in response:gmatch("[^\\r\\n]+") do
+    lines[#lines + 1] = line
+end
+
+if lines[1] == "FALLBACK" then
+    print("[luau-pro] proB place=" .. placeId .. " loader=fallback")
+    runFallback(lines[2] or "warn", lines[3] or "This game is not supported.")
     return
 end
+
+if lines[1] ~= "OK" then
+    fail(lines[2] or "proB was rejected")
+end
+
+local loaderUrl = lines[2]
+local loaderId = lines[3] or ""
+if not loaderUrl or loaderUrl == "" then
+    fail("proB response is broken")
+end
+
+print("[luau-pro] proB place=" .. placeId .. " loader=" .. loaderId)
 
 local okSource, source = pcall(function()
-    return game:HttpGet(selectedUrl)
+    return game:HttpGet(loaderUrl)
 end)
 if not okSource or type(source) ~= "string" or source == "" then
-    error("[luau-pro] could not fetch the loader", 0)
+    fail("could not fetch the loader")
 end
 
 local loaderFunction, loadError = loadstring(source, "loader.lua")
 if not loaderFunction then
-    error(loadError, 0)
+    fail(loadError)
 end
 
 return loaderFunction()
 `;
+}
+
+export function projectSource(project) {
+  return proBSource(project);
 }
