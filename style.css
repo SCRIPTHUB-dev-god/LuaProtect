@@ -398,6 +398,78 @@ body::before {
   line-height: 1.6;
 }
 
+.docs-head {
+  border-radius: 28px;
+  padding: 28px;
+  display: grid;
+  gap: 12px;
+}
+
+.docs-head h2 {
+  margin: 0;
+  font-size: 40px;
+  letter-spacing: -0.045em;
+}
+
+.docs-head p {
+  margin: 0;
+  color: rgba(255, 255, 255, 0.66);
+  line-height: 1.6;
+}
+
+.docs-grid {
+  margin-top: 16px;
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(320px, 1fr));
+  gap: 16px;
+}
+
+.docs-card {
+  border-radius: 26px;
+  padding: 22px;
+  display: grid;
+  align-content: start;
+  gap: 10px;
+}
+
+.docs-step {
+  width: 34px;
+  height: 34px;
+  display: grid;
+  place-items: center;
+  border: 1px solid rgba(255, 255, 255, 0.2);
+  border-radius: 11px;
+  background: rgba(255, 255, 255, 0.1);
+  font-weight: 850;
+}
+
+.docs-card h3 {
+  margin: 0;
+  font-size: 21px;
+  letter-spacing: -0.025em;
+}
+
+.docs-card p {
+  margin: 0;
+  color: rgba(255, 255, 255, 0.68);
+  line-height: 1.65;
+}
+
+.docs-card code {
+  color: #fff;
+  font: 0.92em ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+}
+
+.docs-code {
+  display: block;
+  border: 1px solid rgba(255, 255, 255, 0.15);
+  border-radius: 14px;
+  padding: 12px;
+  background: rgba(0, 0, 0, 0.38);
+  overflow-wrap: anywhere;
+  line-height: 1.55;
+}
+
 .placeholder-view {
   border-radius: 28px;
   padding: 44px 20px;
@@ -605,6 +677,13 @@ body::before {
   overflow-wrap: anywhere;
 }
 
+.loader-meta {
+  margin: 0;
+  color: rgba(255, 255, 255, 0.72);
+  font-size: 13px;
+  font-weight: 700;
+}
+
 .loadstring {
   width: 100%;
   min-height: 88px;
@@ -732,6 +811,7 @@ body::before {
 }
 
 .field input,
+.field select,
 .field textarea {
   width: 100%;
   border: 1px solid rgba(255, 255, 255, 0.15);
@@ -743,6 +823,11 @@ body::before {
   font: inherit;
 }
 
+.field select option {
+  background: #111;
+  color: #fff;
+}
+
 .field textarea {
   min-height: 300px;
   resize: vertical;
@@ -750,9 +835,80 @@ body::before {
 }
 
 .field input:focus,
+.field select:focus,
 .field textarea:focus {
   border-color: rgba(255, 255, 255, 0.44);
   box-shadow: 0 0 0 4px rgba(255, 255, 255, 0.07);
+}
+
+.project-type-fields {
+  display: grid;
+  gap: 16px;
+}
+
+.multi-place-list {
+  display: grid;
+  gap: 10px;
+}
+
+.multi-place-row {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+
+.place-input-wrap {
+  position: relative;
+  flex: 1;
+  min-width: 0;
+  display: block;
+}
+
+.place-input-wrap input {
+  padding-right: 46px;
+}
+
+.clear-place-button {
+  position: absolute;
+  top: 50%;
+  right: 8px;
+  width: 32px;
+  height: 32px;
+  display: grid;
+  place-items: center;
+  transform: translateY(-50%);
+  border: 0;
+  border-radius: 10px;
+  background: rgba(255, 255, 255, 0.08);
+  color: #fff;
+  cursor: pointer;
+}
+
+.clear-place-button:hover {
+  background: rgba(255, 255, 255, 0.16);
+}
+
+.remove-place-button {
+  width: 46px;
+  height: 46px;
+  flex: none;
+  display: grid;
+  place-items: center;
+  border: 1px solid rgba(255, 255, 255, 0.16);
+  border-radius: 14px;
+  background: rgba(255, 255, 255, 0.07);
+  color: #fff;
+  cursor: pointer;
+}
+
+.remove-place-button:hover {
+  border-color: rgba(255, 130, 130, 0.42);
+  background: rgba(255, 70, 70, 0.16);
+}
+
+.new-place-button {
+  justify-self: start;
+  padding: 0 16px;
 }
 
 .field-hint {
@@ -808,11 +964,13 @@ a:focus-visible {
     padding: 18px 0 42px;
   }
 
-  .protection-card {
+  .protection-card,
+  .docs-head {
     border-radius: 24px;
     padding: 22px;
   }
 
+  .docs-grid,
   .loader-list {
     grid-template-columns: 1fr;
   }
