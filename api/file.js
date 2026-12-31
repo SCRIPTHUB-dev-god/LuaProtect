@@ -1,8 +1,14 @@
 // /files/v1/{id}.lua
-// Browser + proId -> loader page
-// Executor + proId -> proA.lua, tanpa token dan tanpa kunci decrypt
-// Executor + mainId + token unlock -> main terenkripsi + watermark per sesi
-import { consumeUnlockUse, getLoaderSource, listLoaders } from "./_store.js";
+// Browser + projectId or loaderId -> page with the loadstring
+// Executor + projectId -> project.lua, picks a loader by Place ID
+// Executor + loaderId -> proA.lua
+// Executor + mainId + unlock token -> encrypted main
+import {
+  consumeUnlockUse,
+  getLoaderSource,
+  listLoaders,
+  listProjects,
+} from "./_store.js";
 import {
   encryptSource,
   escapeHtml,
@@ -10,7 +16,9 @@ import {
   isBrowserRequest,
   minuteKeyForUnlock,
   proASource,
+  projectSource,
   publicLoader,
+  publicProject,
   setNoStore,
   unlockTokenUseKey,
   verifyUnlockToken,
@@ -104,13 +112,12 @@ function pageShell(title, body) {
 </html>`;
 }
 
-function loaderPage(loader) {
-  const item = publicLoader(loader);
+function itemPage(item, kind) {
   return pageShell(
     item.name,
     `<h1>${escapeHtml(item.name)}</h1>
-<p>ID ${escapeHtml(item.id)}</p>
-<p>Copy loadstring, langsung run.</p>
+<p>${escapeHtml(kind)} ID ${escapeHtml(item.id)}</p>
+<p>Copy the loadstring, then run it.</p>
 <textarea id="loadstring" readonly>${escapeHtml(item.loadstring)}</textarea>
 <button id="copy" type="button">Copy loadstring</button>
 <script>
@@ -134,7 +141,7 @@ function loaderPage(loader) {
 function blockedPage() {
   return pageShell(
     "Blocked",
-    `<h1>Blocked</h1><p>main.lua tidak dibuka langsung dari browser.</p>`
+    `<h1>Blocked</h1><p>main.lua is not opened directly from a browser.</p>`
   );
 }
 
@@ -144,16 +151,10 @@ export default async function handler(req, res) {
   try {
     const id = requestedId(req);
     const browser = isBrowserRequest(req);
-    const loaders = await listLoaders();
-
-    const proLoader = loaders.find((loader) => loader.proId === id);
-    if (proLoader) {
-      if (browser) return sendHtml(res, 200, loaderPage(proLoader));
-      if (isBlockedBotRequest(req)) {
-        return sendText(res, 403, "-- PROTECTION_BLOCKED\n");
-      }
-      return sendText(res, 200, proASource(proLoader));
-    }
+    const [projects, loaders] = await Promise.all([
+      listProjects(),
+      listLoaders(),
+    ]);
 
     const mainLoader = loaders.find((loader) => loader.mainId === id);
     if (mainLoader) {
@@ -184,15 +185,41 @@ export default async function handler(req, res) {
       return sendText(res, 200, encrypted + "\n");
     }
 
-    const legacyLoader = loaders.find(
-      (loader) => !loader.proId && loader.id === id
-    );
-    if (legacyLoader) {
-      if (browser) return sendHtml(res, 200, loaderPage(legacyLoader));
+    const project = projects.find((item) => item.id === id) || null;
+    const loader = loaders.find((item) => item.proId === id) || null;
+
+    // A new project id runs project.lua. An old unsplit record keeps
+    // running its loader directly until the first change splits it.
+    if (project && !project.legacy) {
+      if (browser) {
+        return sendHtml(res, 200, itemPage(publicProject(project), "Project"));
+      }
+      if (isBlockedBotRequest(req)) {
+        return sendText(res, 403, "-- PROTECTION_BLOCKED\n");
+      }
+      return sendText(res, 200, projectSource(project, project.loaders || []));
+    }
+
+    if (loader) {
+      if (browser) {
+        return sendHtml(res, 200, itemPage(publicLoader(loader), "Loader"));
+      }
+      if (isBlockedBotRequest(req)) {
+        return sendText(res, 403, "-- PROTECTION_BLOCKED\n");
+      }
+
+      const ownerProject =
+        projects.find((item) => item.id === loader.projectId) || project;
       return sendText(
         res,
-        403,
-        "-- PROTECTION_BLOCKED loader format lama, publish ulang\n"
+        200,
+        proASource({
+          ...loader,
+          fallbackType:
+            ownerProject?.fallbackType || loader.fallbackType || "kick",
+          fallbackText:
+            ownerProject?.fallbackText || loader.fallbackText || "",
+        })
       );
     }
 
@@ -200,10 +227,10 @@ export default async function handler(req, res) {
       return sendHtml(
         res,
         404,
-        pageShell("Not found", "<h1>Not found</h1><p>Loader id tidak ada.</p>")
+        pageShell("Not found", "<h1>Not found</h1><p>This ID does not exist.</p>")
       );
     }
-    return sendText(res, 404, "-- loader not found\n");
+    return sendText(res, 404, "-- not found\n");
   } catch (error) {
     const status = Number(error?.statusCode || 500);
     const message = String(error?.message || "Server error.");
