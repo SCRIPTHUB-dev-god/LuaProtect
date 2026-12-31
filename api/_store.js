@@ -99,9 +99,17 @@ async function deleteFolder(prefix) {
   if (pathnames.length) await del(pathnames);
 }
 
+let versionCounter = 0;
 function newVersionId() {
   const stamp = new Date().toISOString().replace(/\D/g, "").slice(0, 17);
-  return stamp + "-" + inviteId(10);
+  versionCounter += 1;
+  return (
+    stamp +
+    "-" +
+    String(versionCounter).padStart(6, "0") +
+    "-" +
+    inviteId(10)
+  );
 }
 
 function sourceHash(source) {
@@ -182,6 +190,10 @@ function normalizeLoaderMeta(meta, pathname) {
     fallbackType: meta.fallbackType || "kick",
     fallbackText: meta.fallbackText || "",
     enablePrint: meta.enablePrint !== false,
+    editSource:
+      typeof meta.editSource === "string" && meta.editSource.trim()
+        ? meta.editSource
+        : null,
     sourcePath: meta.sourcePath || "loaders/" + folderId + "/main.lua",
     createdAt: meta.createdAt || null,
     updatedAt: meta.updatedAt || meta.createdAt || null,
@@ -247,9 +259,16 @@ function latestVersionPathById(blobs) {
     if (!parts[4].endsWith(".json")) continue;
     const id = parts[2];
     const version = parts[4].slice(0, -5);
+    const uploadedAt = blob.uploadedAt
+      ? new Date(blob.uploadedAt).getTime()
+      : 0;
     const current = latest.get(id);
-    if (!current || version > current.version) {
-      latest.set(id, { version, pathname: blob.pathname });
+    if (
+      !current ||
+      uploadedAt > current.uploadedAt ||
+      (uploadedAt === current.uploadedAt && version > current.version)
+    ) {
+      latest.set(id, { version, pathname: blob.pathname, uploadedAt });
     }
   }
   return latest;
@@ -465,7 +484,8 @@ async function writeLoaderVersion(loader, source) {
     !verifyRecord ||
     verifyRecord.version !== version ||
     verifyRecord.source !== String(source) ||
-    verifyRecord.sourceHash !== hash
+    verifyRecord.sourceHash !== hash ||
+    (verifyRecord.loader?.editSource || null) !== (loader.editSource || null)
   ) {
     throw fail(500, "Save verification failed for main.lua.");
   }
@@ -537,6 +557,13 @@ async function readStoredSource(loader, database = null) {
 // Reprotect menyelesaikan loadstring itu jadi isi script aslinya, lalu
 // mainId diganti baru. proId tidak diganti, jadi loadstring yang sudah
 // disebar tetap sama.
+function stripEnablePrintMarker(source) {
+  const text = String(source || "");
+  return text.startsWith(ENABLE_PRINT_OFF_MARKER)
+    ? text.slice(ENABLE_PRINT_OFF_MARKER.length).replace(/^\r?\n/, "")
+    : text;
+}
+
 function parseSingleLoadstringUrl(source) {
   let text = String(source || "").replace(/^\uFEFF/, "").trim();
   if (text.startsWith(ENABLE_PRINT_OFF_MARKER)) {
@@ -773,6 +800,95 @@ async function resolveLoadstringSource(
   return { source: resolved.source, changed: true };
 }
 
+// Loader yang sudah di-reprotect sebelum editSource ada masih bisa dibalikin
+// tampilan Edit-nya dari versi sebelumnya, asal versi itu memang bekas
+// Reprotect: source sebelumnya loadstring, source sekarang script asli,
+// dan mainId berubah. Edit manual biasa mainId-nya tetap, jadi ga ikut.
+async function recoverEditSource(loader) {
+  if (
+    typeof loader?.editSource === "string" &&
+    parseSingleLoadstringUrl(loader.editSource)
+  ) {
+    return stripEnablePrintMarker(loader.editSource);
+  }
+  const proId = loader?.proId || loader?.id;
+  if (!proId) return null;
+  const blobs = await listAll("database/loaders/" + proId + "/versions/");
+  const versions = blobs
+    .filter((blob) => blob.pathname.endsWith(".json"))
+    .map((blob) => ({
+      pathname: blob.pathname,
+      version: blob.pathname.split("/").pop().slice(0, -5),
+      uploadedAt: blob.uploadedAt
+        ? new Date(blob.uploadedAt).getTime()
+        : 0,
+    }))
+    .sort(
+      (a, b) =>
+        b.uploadedAt - a.uploadedAt || b.version.localeCompare(a.version)
+    );
+  if (versions.length < 2) return null;
+  let currentIndex = versions.findIndex(
+    (item) => item.version === loader.sourceVersion
+  );
+  if (currentIndex < 0) currentIndex = 0;
+  const previous = versions[currentIndex + 1];
+  if (!previous) return null;
+  const [currentRecord, previousRecord] = await Promise.all([
+    readJsonPath(versions[currentIndex].pathname),
+    readJsonPath(previous.pathname),
+  ]);
+  if (!currentRecord || !previousRecord) return null;
+  if (!parseSingleLoadstringUrl(previousRecord.source)) return null;
+  if (parseSingleLoadstringUrl(currentRecord.source)) return null;
+  const currentLoader = currentRecord.loader || {};
+  const previousLoader = previousRecord.loader || {};
+  if (
+    !currentLoader.mainId ||
+    !previousLoader.mainId ||
+    currentLoader.mainId === previousLoader.mainId ||
+    currentLoader.name !== previousLoader.name ||
+    currentLoader.projectId !== previousLoader.projectId ||
+    Boolean(currentLoader.supportAll) !== Boolean(previousLoader.supportAll) ||
+    JSON.stringify(currentLoader.placeIds || []) !==
+      JSON.stringify(previousLoader.placeIds || []) ||
+    (currentLoader.enablePrint !== false) !==
+      (previousLoader.enablePrint !== false)
+  ) {
+    return null;
+  }
+  return stripEnablePrintMarker(previousRecord.source);
+}
+
+export async function getLoaderEditSource(loader) {
+  assertStorage();
+  return recoverEditSource(loader);
+}
+
+// Runtime dan Edit dipisah kalau isi loader cuma loadstring.
+// Runtime disimpan sebagai script asli hasil resolve, jadi ga kena HTTP 404
+// dari target. Edit tetap nampilin loadstring awal dari editSource.
+async function prepareLoaderSource(inputSource, database, currentLoader) {
+  const cleanInput = stripEnablePrintMarker(inputSource);
+  if (!parseSingleLoadstringUrl(cleanInput)) {
+    return { source: String(inputSource), editSource: null, changed: false };
+  }
+  const resolved = await resolveLoadstringSource(
+    cleanInput,
+    database,
+    currentLoader
+  );
+  let runtimeSource = stripEnablePrintMarker(resolved.source);
+  if (String(inputSource).startsWith(ENABLE_PRINT_OFF_MARKER)) {
+    runtimeSource = ENABLE_PRINT_OFF_MARKER + "\n" + runtimeSource;
+  }
+  return {
+    source: runtimeSource,
+    editSource: cleanInput,
+    changed: true,
+  };
+}
+
 export async function listProjects() {
   const database = await loadDatabase();
   return database.projects;
@@ -924,14 +1040,11 @@ export async function createLoader(input = {}) {
   let source = String(input.source ?? input.main ?? input.mainLua ?? "");
   if (!name) throw fail(400, "Loader name is required.");
   if (!source.trim()) throw fail(400, "main.lua is required.");
-  source = (
-    await resolveLoadstringSource(
-      source,
-      database,
-      { projectId: project.id },
-      { ownOnly: true }
-    )
-  ).source;
+  const preparedSource = await prepareLoaderSource(source, database, {
+    projectId: project.id,
+  });
+  source = preparedSource.source;
+  const editSource = preparedSource.editSource;
 
   const support = normalizeLoaderSupport(input, null, project);
   const ids = usedIds(database);
@@ -952,6 +1065,7 @@ export async function createLoader(input = {}) {
       ...support,
       fallbackType: project.fallbackType,
       fallbackText: project.fallbackText,
+      editSource,
       enablePrint:
         input.enablePrint === undefined
           ? !source.startsWith(ENABLE_PRINT_OFF_MARKER)
@@ -1013,12 +1127,15 @@ export async function updateLoader(id, input = {}) {
   let source = hasNewSource
     ? inputSource
     : await readStoredSource(loader, database);
+  let editSource = loader.editSource || null;
   if (hasNewSource) {
-    source = (
-      await resolveLoadstringSource(source, database, loader, {
-        ownOnly: true,
-      })
-    ).source;
+    const preparedSource = await prepareLoaderSource(
+      source,
+      database,
+      loader
+    );
+    source = preparedSource.source;
+    editSource = preparedSource.editSource;
   }
   if (typeof source !== "string" || source === "") {
     throw fail(404, "main.lua not found.");
@@ -1037,6 +1154,7 @@ export async function updateLoader(id, input = {}) {
       type: keepLegacy ? project.type : loader.type,
       fallbackType: project.fallbackType,
       fallbackText: project.fallbackText,
+      editSource,
       enablePrint:
         input.enablePrint === undefined
           ? loader.enablePrint !== false &&
@@ -1078,11 +1196,49 @@ export async function reprotectLoader(id) {
   if (typeof storedSource !== "string" || storedSource === "") {
     throw fail(404, "main.lua not found.");
   }
-  const resolved = await resolveLoadstringSource(
-    storedSource,
-    database,
-    loader
-  );
+  const savedEditSource = await recoverEditSource(loader);
+  let editSource = savedEditSource;
+  let runtimeSource;
+  let sourceChanged;
+  if (savedEditSource) {
+    const preparedSource = await prepareLoaderSource(
+      savedEditSource,
+      database,
+      loader
+    );
+    runtimeSource = preparedSource.source;
+    editSource = preparedSource.editSource;
+    sourceChanged =
+      stripEnablePrintMarker(runtimeSource) !==
+      stripEnablePrintMarker(storedSource);
+  } else {
+    const resolved = await resolveLoadstringSource(
+      storedSource,
+      database,
+      loader
+    );
+    runtimeSource = resolved.source;
+    sourceChanged = resolved.changed;
+    if (resolved.changed) {
+      editSource = stripEnablePrintMarker(storedSource);
+    }
+  }
+  if (
+    loader.enablePrint === false &&
+    !runtimeSource.startsWith(ENABLE_PRINT_OFF_MARKER)
+  ) {
+    runtimeSource =
+      ENABLE_PRINT_OFF_MARKER +
+      "\n" +
+      stripEnablePrintMarker(runtimeSource);
+  }
+  if (
+    loader.enablePrint !== false &&
+    runtimeSource.startsWith(ENABLE_PRINT_OFF_MARKER)
+  ) {
+    runtimeSource = stripEnablePrintMarker(runtimeSource);
+  }
+  const resolved = { source: runtimeSource, changed: sourceChanged };
 
   const ids = usedIds(database, null, loader.proId);
   let mainId = inviteId(20);
@@ -1099,6 +1255,7 @@ export async function reprotectLoader(id) {
       type: keepLegacy ? project.type : loader.type,
       fallbackType: project.fallbackType,
       fallbackText: project.fallbackText,
+      editSource,
       enablePrint:
         loader.enablePrint !== false &&
         !resolved.source.startsWith(ENABLE_PRINT_OFF_MARKER),
