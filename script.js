@@ -202,48 +202,6 @@ async function readJson(response) {
   return data;
 }
 
-function getSavedAdminKey() {
-  try {
-    return localStorage.getItem("luau-pro-admin-key") || "";
-  } catch {
-    return "";
-  }
-}
-
-function saveAdminKey(key) {
-  try {
-    localStorage.setItem("luau-pro-admin-key", key);
-  } catch {
-    return;
-  }
-}
-
-function clearSavedAdminKey() {
-  try {
-    localStorage.removeItem("luau-pro-admin-key");
-  } catch {
-    return;
-  }
-}
-
-async function writeFetch(url, options = {}) {
-  let adminKey = getSavedAdminKey();
-  for (let attempt = 0; attempt < 3; attempt += 1) {
-    const headers = { ...(options.headers || {}) };
-    if (adminKey) headers["x-admin-key"] = adminKey;
-    const response = await fetch(url, { ...options, headers });
-    if (response.status !== 401) return response;
-    clearSavedAdminKey();
-    adminKey = "";
-    if (attempt === 2) return response;
-    const enteredKey = window.prompt("Enter admin key");
-    if (!enteredKey) return response;
-    adminKey = enteredKey.trim();
-    saveAdminKey(adminKey);
-  }
-  throw new Error("Request failed.");
-}
-
 function setStatus(message) {
   if (statusText) statusText.textContent = message || "";
 }
@@ -671,7 +629,7 @@ function renderProjects() {
       deleteButton.disabled = true;
       setStatus("");
       try {
-        const response = await writeFetch("/api/projects?id=" + encodeURIComponent(project.id), { method: "DELETE" });
+        const response = await fetch("/api/projects?id=" + encodeURIComponent(project.id), { method: "DELETE" });
         await readJson(response);
         if (allLoaderProjectId === project.id) closeAllLoaderPage();
         await loadProjects();
@@ -758,7 +716,7 @@ function renderAllLoaders() {
       copyButton.disabled = true;
       deleteButton.disabled = true;
       try {
-        const response = await writeFetch("/api/loaders?id=" + encodeURIComponent(loader.id), { method: "DELETE" });
+        const response = await fetch("/api/loaders?id=" + encodeURIComponent(loader.id), { method: "DELETE" });
         await readJson(response);
         await loadProjects();
         renderAllLoaders();
@@ -909,7 +867,7 @@ async function saveCustomIdItem() {
   customIdError.textContent = "";
   try {
     const endpoint = customIdTarget.kind === "project" ? "/api/projects" : "/api/loaders";
-    const response = await writeFetch(endpoint + "?id=" + encodeURIComponent(customIdTarget.item.id), {
+    const response = await fetch(endpoint + "?id=" + encodeURIComponent(customIdTarget.item.id), {
       method: "PATCH",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ customId }),
@@ -953,7 +911,7 @@ async function publishProject() {
   buildError.textContent = "";
   try {
     const wasEditing = Boolean(editingProjectId);
-    const response = await writeFetch(wasEditing ? "/api/projects?id=" + encodeURIComponent(editingProjectId) : "/api/projects", {
+    const response = await fetch(wasEditing ? "/api/projects?id=" + encodeURIComponent(editingProjectId) : "/api/projects", {
       method: wasEditing ? "PATCH" : "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ name, ...collected.settings }),
@@ -1006,7 +964,7 @@ async function saveLoaderItem() {
   loaderError.textContent = "";
   try {
     const wasEditing = Boolean(editingLoaderId);
-    const response = await writeFetch(wasEditing ? "/api/loaders?id=" + encodeURIComponent(editingLoaderId) : "/api/loaders", {
+    const response = await fetch(wasEditing ? "/api/loaders?id=" + encodeURIComponent(editingLoaderId) : "/api/loaders", {
       method: wasEditing ? "PATCH" : "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({
