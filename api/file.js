@@ -1,7 +1,7 @@
 // Public file route, rewritten from /files/v1/{id}.lua
 // Browser dapat halaman. Executor dapat proB buat project,
-// proA buat loader. mainId tidak pernah dikirim dari route ini.
-import { listProjects } from "./_store.js";
+// proA buat loader. mainId adalah link raw main.lua tanpa protection.
+import { getLoaderRawSource, listProjects } from "./_store.js";
 import {
   SITE_URL,
   escapeHtml,
@@ -67,6 +67,14 @@ function sendText(res, status, text) {
   return res.status(status).send(text);
 }
 
+async function sendRawMain(res, loader) {
+  const source = await getLoaderRawSource(loader);
+  if (typeof source !== "string" || source === "") {
+    return sendText(res, 404, 'warn("[luau-pro] main.lua not found")');
+  }
+  return sendText(res, 200, source);
+}
+
 function sendNotFound(req, res, id) {
   if (isBrowserRequest(req)) {
     return sendPage(res, 404, "Not Found", id || "not-found", `<p>Not Found</p>`);
@@ -114,6 +122,10 @@ export default async function handler(req, res) {
       return sendText(res, 200, proASource(loader));
     }
 
+    if (stage === "raw" && loader) {
+      return sendRawMain(res, loader);
+    }
+
     if (project) {
       if (browser) return sendLoadstringPage(res, project, id);
       if (blockedBot) {
@@ -131,8 +143,7 @@ export default async function handler(req, res) {
     }
 
     if (mainLoader) {
-      if (browser) return sendBlockedPage(res, id);
-      return sendText(res, 403, 'warn("[luau-pro] PROTECTION_BLOCKED")');
+      return sendRawMain(res, mainLoader);
     }
 
     return sendNotFound(req, res, id);
