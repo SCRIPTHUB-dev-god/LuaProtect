@@ -457,6 +457,7 @@ async function writeLoaderVersion(loader, source) {
   };
   delete savedLoader.legacy;
   delete savedLoader.keys;
+  delete savedLoader.nestedFailed;
 
   await writeText(
     versionPath,
@@ -552,11 +553,10 @@ async function readStoredSource(loader, database = null) {
 }
 
 
-// Isi loader yang cuma loadstring itu sumber bug HTTP 404: targetnya bisa
-// sudah ganti Custom ID, kehapus, atau malah muter ke loader/project sendiri.
-// Reprotect menyelesaikan loadstring itu jadi isi script aslinya, lalu
-// mainId diganti baru. proId tidak diganti, jadi loadstring yang sudah
-// disebar tetap sama.
+// main.lua disimpan apa adanya dan punya link raw sendiri dari mainId.
+// Kalau isi main.lua loadstring, dia tetap loadstring. Reprotect cuma
+// ganti mainId, jadi link raw lama mati. proId tidak diganti, jadi
+// loadstring loader yang sudah disebar tetap sama.
 function stripEnablePrintMarker(source) {
   const text = String(source || "");
   return text.startsWith(ENABLE_PRINT_OFF_MARKER)
@@ -666,7 +666,7 @@ async function assertPublicHttpsUrl(rawUrl) {
   return url;
 }
 
-async function fetchExternalLoadstringSource(rawUrl) {
+async function fetchExternalLoadstringSource(rawUrl, options = {}) {
   const url = await assertPublicHttpsUrl(rawUrl);
   const controller = new AbortController();
   const timeout = setTimeout(() => controller.abort(), 10000);
@@ -702,24 +702,23 @@ async function fetchExternalLoadstringSource(rawUrl) {
   if (Buffer.byteLength(text, "utf8") > 5 * 1024 * 1024) {
     throw fail(413, "Loadstring target is too large to reprotect.");
   }
-  if (/^\s*(?:<!doctype\s+html|<html[\s>])/i.test(text)) {
+  if (
+    !options.allowHtml &&
+    /^\s*(?:<!doctype\s+html|<html[\s>])/i.test(text)
+  ) {
     throw fail(400, "Loadstring target returned HTML, not Lua.");
   }
   if (!text.trim()) throw fail(404, "Loadstring target is empty.");
   return text;
 }
 
-async function resolveLoadstringSource(
-  source,
+async function resolveLoadstringUrl(
+  url,
   database,
   currentLoader,
-  options = {}
+  depth = 0,
+  seen = new Set()
 ) {
-  const ownOnly = Boolean(options.ownOnly);
-  const depth = Number(options.depth || 0);
-  const seen = options.seen || new Set();
-  const url = parseSingleLoadstringUrl(source);
-  if (!url) return { source: String(source), changed: false };
   if (depth >= 5 || seen.has(url)) {
     throw fail(400, "Loadstring target loops back to itself.");
   }
@@ -753,9 +752,9 @@ async function resolveLoadstringSource(
         targetSource,
         database,
         currentLoader,
-        { ownOnly, depth: depth + 1, seen: nextSeen }
+        { depth: depth + 1, seen: nextSeen }
       );
-      return { source: resolved.source, changed: true };
+      return resolved.source;
     }
     const targetProject =
       database.projects.find((project) => project.id === ownId) || null;
@@ -779,9 +778,9 @@ async function resolveLoadstringSource(
         targetSource,
         database,
         currentLoader,
-        { ownOnly, depth: depth + 1, seen: nextSeen }
+        { depth: depth + 1, seen: nextSeen }
       );
-      return { source: resolved.source, changed: true };
+      return resolved.source;
     }
     throw fail(
       404,
@@ -789,15 +788,420 @@ async function resolveLoadstringSource(
     );
   }
 
-  if (ownOnly) return { source: String(source), changed: false };
   const externalSource = await fetchExternalLoadstringSource(url);
   const resolved = await resolveLoadstringSource(
     externalSource,
     database,
     currentLoader,
-    { ownOnly, depth: depth + 1, seen: nextSeen }
+    { depth: depth + 1, seen: nextSeen }
   );
-  return { source: resolved.source, changed: true };
+  return resolved.source;
+}
+
+async function resolveLoadstringSource(
+  source,
+  database,
+  currentLoader,
+  options = {}
+) {
+  const url = parseSingleLoadstringUrl(source);
+  if (!url) return { source: String(source), changed: false };
+  const resolvedSource = await resolveLoadstringUrl(
+    url,
+    database,
+    currentLoader,
+    Number(options.depth || 0),
+    options.seen || new Set()
+  );
+  return { source: resolvedSource, changed: true };
+}
+
+
+// Script asli hasil expand sering masih punya loadstring lain di dalam,
+// contoh library UI atau module tambahan. Itu yang bikin ready lets run
+// lalu HTTP 404 di line tengah main. Nested loadstring itu ikut di-expand
+// buat runtime, Edit tetap nampilin code awal dari editSource.
+function stringAssignments(source) {
+  const assignments = [];
+  const pattern =
+    /(?:^|[;\n])\s*(?:local\s+)?([A-Za-z_]\w*)\s*=\s*(?:"([^"]+)"|'([^']+)')/g;
+  let match;
+  while ((match = pattern.exec(source))) {
+    const value = match[2] || match[3] || "";
+    if (/^https?:\/\//i.test(value)) {
+      assignments.push({ name: match[1], value, index: match.index });
+    }
+  }
+  return assignments;
+}
+
+function assignedUrl(assignments, name, index) {
+  let value = null;
+  for (const assignment of assignments) {
+    if (assignment.name === name && assignment.index < index) {
+      value = assignment.value;
+    }
+  }
+  return value;
+}
+
+function skipLongBracket(source, index) {
+  const open = source.slice(index).match(/^\[(=*)\[/);
+  if (!open) return null;
+  const close = "]" + open[1] + "]";
+  const closeIndex = source.indexOf(close, index + open[0].length);
+  return closeIndex < 0 ? source.length : closeIndex + close.length;
+}
+
+function findMatchingParen(source, openIndex) {
+  let depth = 0;
+  let index = openIndex;
+  while (index < source.length) {
+    if (source.startsWith("--", index)) {
+      const blockEnd = skipLongBracket(source, index + 2);
+      if (blockEnd !== null) {
+        index = blockEnd;
+      } else {
+        const lineEnd = source.indexOf("\n", index + 2);
+        index = lineEnd < 0 ? source.length : lineEnd + 1;
+      }
+      continue;
+    }
+    const char = source[index];
+    if (char === '"' || char === "'") {
+      index += 1;
+      while (index < source.length) {
+        if (source[index] === "\\") index += 2;
+        else if (source[index] === char || source[index] === "\n") {
+          index += 1;
+          break;
+        } else index += 1;
+      }
+      continue;
+    }
+    if (char === "[") {
+      const longEnd = skipLongBracket(source, index);
+      if (longEnd !== null) {
+        index = longEnd;
+        continue;
+      }
+    }
+    if (char === "(") depth += 1;
+    if (char === ")") {
+      depth -= 1;
+      if (depth === 0) return index;
+    }
+    index += 1;
+  }
+  return -1;
+}
+
+function findNestedHttpGetMatches(source) {
+  const text = String(source || "");
+  const assignments = stringAssignments(text);
+  const loadstringPattern =
+    /^(?:(?:getgenv\s*\(\s*\)|_G|shared)\s*\.\s*)?loadstring\s*\(\s*game\s*:\s*HttpGet(?:Async)?\s*\(\s*(?:"([^"]+)"|'([^']+)'|\[\[([\s\S]*?)\]\]|([A-Za-z_]\w*))\s*(?:,[^)]*)?\)\s*\)/;
+  const directPattern =
+    /^game\s*:\s*HttpGet(?:Async)?\s*\(\s*(?:"([^"]+)"|'([^']+)'|\[\[([\s\S]*?)\]\]|([A-Za-z_]\w*))\s*(?:,[^)]*)?\)/;
+  const matches = [];
+  let index = 0;
+  while (index < text.length) {
+    if (text.startsWith("--", index)) {
+      const blockEnd = skipLongBracket(text, index + 2);
+      if (blockEnd !== null) {
+        index = blockEnd;
+      } else {
+        const lineEnd = text.indexOf("\n", index + 2);
+        index = lineEnd < 0 ? text.length : lineEnd + 1;
+      }
+      continue;
+    }
+    const char = text[index];
+    if (char === '"' || char === "'") {
+      index += 1;
+      while (index < text.length) {
+        if (text[index] === "\\") index += 2;
+        else if (text[index] === char || text[index] === "\n") {
+          index += 1;
+          break;
+        } else index += 1;
+      }
+      continue;
+    }
+    if (char === "[") {
+      const longEnd = skipLongBracket(text, index);
+      if (longEnd !== null) {
+        index = longEnd;
+        continue;
+      }
+    }
+    if (/[A-Za-z_]/.test(char)) {
+      const previous = index > 0 ? text[index - 1] : "";
+      const rest = text.slice(index);
+      if (!/[A-Za-z0-9_]/.test(previous)) {
+        const loadstringMatch = rest.match(loadstringPattern);
+        if (loadstringMatch) {
+          const url =
+            loadstringMatch[1] ||
+            loadstringMatch[2] ||
+            loadstringMatch[3] ||
+            (loadstringMatch[4]
+              ? assignedUrl(assignments, loadstringMatch[4], index)
+              : null);
+          if (url) {
+            matches.push({
+              kind: "loadstring",
+              start: index,
+              end: index + loadstringMatch[0].length,
+              url: String(url).trim(),
+            });
+            index += loadstringMatch[0].length;
+            continue;
+          }
+        }
+        const dynamicHead = rest.match(
+          /^(?:(?:getgenv\s*\(\s*\)|_G|shared)\s*\.\s*)?loadstring\s*\(\s*game\s*:\s*HttpGet(?:Async)?\s*\(/
+        );
+        if (dynamicHead) {
+          const httpOpen = index + dynamicHead[0].length - 1;
+          const httpClose = findMatchingParen(text, httpOpen);
+          if (httpClose > httpOpen) {
+            const tail = text.slice(httpClose + 1).match(/^\s*\)/);
+            if (tail) {
+              const end = httpClose + 1 + tail[0].length;
+              matches.push({
+                kind: "loadstringDynamic",
+                start: index,
+                end,
+                url: "",
+                original: text.slice(index, end),
+              });
+              index = end;
+              continue;
+            }
+          }
+        }
+        const directMatch = rest.match(directPattern);
+        if (directMatch && previous !== "." && previous !== ":") {
+          const url =
+            directMatch[1] ||
+            directMatch[2] ||
+            directMatch[3] ||
+            (directMatch[4]
+              ? assignedUrl(assignments, directMatch[4], index)
+              : null);
+          if (url) {
+            matches.push({
+              kind: "direct",
+              start: index,
+              end: index + directMatch[0].length,
+              url: String(url).trim(),
+            });
+            index += directMatch[0].length;
+            continue;
+          }
+        }
+      }
+        const dynamicDirectHead = rest.match(
+          /^game\s*:\s*HttpGet(?:Async)?\s*\(/
+        );
+        if (dynamicDirectHead && previous !== "." && previous !== ":") {
+          const httpOpen = index + dynamicDirectHead[0].length - 1;
+          const httpClose = findMatchingParen(text, httpOpen);
+          if (httpClose > httpOpen) {
+            const end = httpClose + 1;
+            matches.push({
+              kind: "directDynamic",
+              start: index,
+              end,
+              url: "",
+              original: text.slice(index, end),
+            });
+            index = end;
+            continue;
+          }
+        }
+      const word = rest.match(/^[A-Za-z_]\w*/);
+      index += word ? word[0].length : 1;
+      continue;
+    }
+    index += 1;
+  }
+  return matches;
+}
+
+function luaString(value) {
+  return JSON.stringify(String(value));
+}
+
+function nestedLoadstringFallback(url) {
+  return (
+    "select(1, function(...) " +
+    "local _luauProOk, _luauProResult = pcall(function(...) " +
+    "return loadstring(game:HttpGet(" +
+    luaString(url) +
+    "))(...) end, ...); " +
+    "if _luauProOk then return _luauProResult end; " +
+    "warn(" +
+    luaString("[luau-pro] nested loadstring failed: " + url) +
+    "); return nil end)"
+  );
+}
+
+function dynamicLoadstringFallback(original) {
+  return (
+    "select(1, function(...) " +
+    "local _luauProOk, _luauProResult = pcall(function(...) " +
+    "return " +
+    original +
+    "(...) end, ...); " +
+    "if _luauProOk then return _luauProResult end; " +
+    'warn("[luau-pro] nested loadstring failed"); return nil end)'
+  );
+}
+
+function directHttpGetFallback(url) {
+  return (
+    "select(1, function() " +
+    "local _luauProOk, _luauProResult = pcall(function() " +
+    "return game:HttpGet(" +
+    luaString(url) +
+    ") end); " +
+    "if _luauProOk then return _luauProResult end; " +
+    "warn(" +
+    luaString("[luau-pro] HttpGet failed: " + url) +
+    '); return "" end)()'
+  );
+}
+
+function dynamicDirectHttpGetFallback(original) {
+  return (
+    "select(1, function() " +
+    "local _luauProOk, _luauProResult = pcall(function() " +
+    "return " +
+    original +
+    " end); " +
+    "if _luauProOk then return _luauProResult end; " +
+    'warn("[luau-pro] HttpGet failed"); return "" end)()'
+  );
+}
+
+function luaLongString(value) {
+  const text = String(value);
+  let level = 0;
+  while (text.includes("]" + "=".repeat(level) + "]")) level += 1;
+  const equals = "=".repeat(level);
+  return (
+    "[" +
+    equals +
+    "[" +
+    (text.startsWith("\n") ? "\n" : "") +
+    text +
+    "]" +
+    equals +
+    "]"
+  );
+}
+
+async function inlineNestedLoadstrings(
+  source,
+  database,
+  currentLoader,
+  options = {}
+) {
+  const depth = Number(options.depth || 0);
+  const seen = options.seen || new Set();
+  const matches = findNestedHttpGetMatches(source);
+  if (!matches.length) {
+    return { source: String(source), changed: false, failed: [] };
+  }
+  let result = String(source);
+  let changed = false;
+  const failed = [];
+  for (let i = matches.length - 1; i >= 0; i -= 1) {
+    const match = matches[i];
+    let replacement = null;
+    if (match.kind === "loadstringDynamic") {
+      replacement = dynamicLoadstringFallback(match.original);
+    } else if (match.kind === "directDynamic") {
+      replacement = dynamicDirectHttpGetFallback(match.original);
+    } else if (match.kind === "loadstring") {
+      if (seen.has(match.url) || depth >= 5) {
+        replacement = nestedLoadstringFallback(match.url);
+        failed.push({
+          url: match.url,
+          message: "Nested loadstring loops back to itself.",
+          statusCode: 400,
+        });
+      } else {
+        try {
+          const targetSource = await resolveLoadstringUrl(
+            match.url,
+            database,
+            currentLoader,
+            depth + 1,
+            seen
+          );
+          const nested = await inlineNestedLoadstrings(
+            stripEnablePrintMarker(targetSource),
+            database,
+            currentLoader,
+            {
+              depth: depth + 1,
+              seen: new Set([...seen, match.url]),
+            }
+          );
+          failed.push(...nested.failed);
+          replacement =
+            "select(1, function(...)\n" + nested.source + "\nend)";
+        } catch (error) {
+          replacement = nestedLoadstringFallback(match.url);
+          failed.push({
+            url: match.url,
+            message: String(error?.message || "Nested loadstring failed."),
+            statusCode: Number(error?.statusCode || 500),
+          });
+        }
+      }
+    } else if (ownLoadstringId(match.url)) {
+      try {
+        const targetSource = await resolveLoadstringUrl(
+          match.url,
+          database,
+          currentLoader,
+          depth + 1,
+          seen
+        );
+        replacement = luaLongString(stripEnablePrintMarker(targetSource));
+      } catch (error) {
+        replacement = directHttpGetFallback(match.url);
+        failed.push({
+          url: match.url,
+          message: String(error?.message || "HttpGet target failed."),
+          statusCode: Number(error?.statusCode || 500),
+        });
+      }
+    } else {
+      try {
+        await fetchExternalLoadstringSource(match.url, { allowHtml: true });
+      } catch (error) {
+        if (Number(error?.statusCode || 0) === 404) {
+          replacement = directHttpGetFallback(match.url);
+          failed.push({
+            url: match.url,
+            message: String(error?.message || "HttpGet target HTTP 404."),
+            statusCode: 404,
+          });
+        }
+      }
+    }
+    if (replacement !== null) {
+      result =
+        result.slice(0, match.start) + replacement + result.slice(match.end);
+      changed = true;
+    }
+  }
+  return { source: result, changed, failed };
 }
 
 // Loader yang sudah di-reprotect sebelum editSource ada masih bisa dibalikin
@@ -805,10 +1209,7 @@ async function resolveLoadstringSource(
 // Reprotect: source sebelumnya loadstring, source sekarang script asli,
 // dan mainId berubah. Edit manual biasa mainId-nya tetap, jadi ga ikut.
 async function recoverEditSource(loader) {
-  if (
-    typeof loader?.editSource === "string" &&
-    parseSingleLoadstringUrl(loader.editSource)
-  ) {
+  if (typeof loader?.editSource === "string" && loader.editSource.trim()) {
     return stripEnablePrintMarker(loader.editSource);
   }
   const proId = loader?.proId || loader?.id;
@@ -865,27 +1266,14 @@ export async function getLoaderEditSource(loader) {
   return recoverEditSource(loader);
 }
 
-// Runtime dan Edit dipisah kalau isi loader cuma loadstring.
-// Runtime disimpan sebagai script asli hasil resolve, jadi ga kena HTTP 404
-// dari target. Edit tetap nampilin loadstring awal dari editSource.
-async function prepareLoaderSource(inputSource, database, currentLoader) {
-  const cleanInput = stripEnablePrintMarker(inputSource);
-  if (!parseSingleLoadstringUrl(cleanInput)) {
-    return { source: String(inputSource), editSource: null, changed: false };
-  }
-  const resolved = await resolveLoadstringSource(
-    cleanInput,
-    database,
-    currentLoader
-  );
-  let runtimeSource = stripEnablePrintMarker(resolved.source);
-  if (String(inputSource).startsWith(ENABLE_PRINT_OFF_MARKER)) {
-    runtimeSource = ENABLE_PRINT_OFF_MARKER + "\n" + runtimeSource;
-  }
+// main.lua tidak di-expand lagi. Code yang disimpan persis code di Edit,
+// termasuk kalau isinya cuma loadstring atau ada nested loadstring.
+async function prepareLoaderSource(inputSource) {
   return {
-    source: runtimeSource,
-    editSource: cleanInput,
-    changed: true,
+    source: String(inputSource),
+    editSource: null,
+    changed: false,
+    failed: [],
   };
 }
 
@@ -1054,7 +1442,7 @@ export async function createLoader(input = {}) {
   while (mainId === proId || ids.has(mainId)) mainId = inviteId(20);
 
   const now = new Date().toISOString();
-  return writeLoaderVersion(
+  const savedLoader = await writeLoaderVersion(
     {
       version: 6,
       id: proId,
@@ -1075,6 +1463,7 @@ export async function createLoader(input = {}) {
     },
     source
   );
+  return { ...savedLoader, nestedFailed: preparedSource.failed || [] };
 }
 
 export async function updateLoader(id, input = {}) {
@@ -1128,6 +1517,7 @@ export async function updateLoader(id, input = {}) {
     ? inputSource
     : await readStoredSource(loader, database);
   let editSource = loader.editSource || null;
+  let nestedFailed = [];
   if (hasNewSource) {
     const preparedSource = await prepareLoaderSource(
       source,
@@ -1136,6 +1526,7 @@ export async function updateLoader(id, input = {}) {
     );
     source = preparedSource.source;
     editSource = preparedSource.editSource;
+    nestedFailed = preparedSource.failed || [];
   }
   if (typeof source !== "string" || source === "") {
     throw fail(404, "main.lua not found.");
@@ -1170,9 +1561,12 @@ export async function updateLoader(id, input = {}) {
   }
 
   if (keepLegacy) {
-    return pseudoLoaderFromLegacy({ ...savedLoader, projectId: null });
+    return {
+      ...pseudoLoaderFromLegacy({ ...savedLoader, projectId: null }),
+      nestedFailed,
+    };
   }
-  return savedLoader;
+  return { ...savedLoader, nestedFailed };
 }
 
 
@@ -1197,48 +1591,12 @@ export async function reprotectLoader(id) {
     throw fail(404, "main.lua not found.");
   }
   const savedEditSource = await recoverEditSource(loader);
-  let editSource = savedEditSource;
-  let runtimeSource;
-  let sourceChanged;
-  if (savedEditSource) {
-    const preparedSource = await prepareLoaderSource(
-      savedEditSource,
-      database,
-      loader
-    );
-    runtimeSource = preparedSource.source;
-    editSource = preparedSource.editSource;
-    sourceChanged =
-      stripEnablePrintMarker(runtimeSource) !==
-      stripEnablePrintMarker(storedSource);
-  } else {
-    const resolved = await resolveLoadstringSource(
-      storedSource,
-      database,
-      loader
-    );
-    runtimeSource = resolved.source;
-    sourceChanged = resolved.changed;
-    if (resolved.changed) {
-      editSource = stripEnablePrintMarker(storedSource);
-    }
-  }
-  if (
-    loader.enablePrint === false &&
-    !runtimeSource.startsWith(ENABLE_PRINT_OFF_MARKER)
-  ) {
-    runtimeSource =
-      ENABLE_PRINT_OFF_MARKER +
-      "\n" +
-      stripEnablePrintMarker(runtimeSource);
-  }
-  if (
-    loader.enablePrint !== false &&
-    runtimeSource.startsWith(ENABLE_PRINT_OFF_MARKER)
-  ) {
-    runtimeSource = stripEnablePrintMarker(runtimeSource);
-  }
-  const resolved = { source: runtimeSource, changed: sourceChanged };
+  const rawSource =
+    savedEditSource || stripEnablePrintMarker(storedSource);
+  const sourceChanged =
+    rawSource !== stripEnablePrintMarker(storedSource);
+  const nestedFailed = [];
+  const resolved = { source: rawSource, changed: sourceChanged };
 
   const ids = usedIds(database, null, loader.proId);
   let mainId = inviteId(20);
@@ -1255,10 +1613,10 @@ export async function reprotectLoader(id) {
       type: keepLegacy ? project.type : loader.type,
       fallbackType: project.fallbackType,
       fallbackText: project.fallbackText,
-      editSource,
+      editSource: null,
       enablePrint:
         loader.enablePrint !== false &&
-        !resolved.source.startsWith(ENABLE_PRINT_OFF_MARKER),
+        !storedSource.startsWith(ENABLE_PRINT_OFF_MARKER),
     },
     resolved.source
   );
@@ -1269,6 +1627,7 @@ export async function reprotectLoader(id) {
     ...result,
     reprotected: true,
     sourceChanged: resolved.changed,
+    nestedFailed,
     previousMainId: loader.mainId,
   };
 }
@@ -1344,5 +1703,17 @@ export async function getLoaderByMainId(mainId) {
 export async function getLoaderSource(loader) {
   assertStorage();
   return readStoredSource(loader);
+}
+
+// Isi link raw main.lua. Loader lama yang runtime-nya sempat di-expand
+// dibalikin ke code awal dari editSource, jadi loadstring tetap loadstring.
+export async function getLoaderRawSource(loader) {
+  assertStorage();
+  const editSource = await recoverEditSource(loader);
+  if (editSource) return editSource;
+  const storedSource = await readStoredSource(loader);
+  return typeof storedSource === "string"
+    ? stripEnablePrintMarker(storedSource)
+    : storedSource;
 }
 
