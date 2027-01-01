@@ -213,6 +213,14 @@ function loadstringFor(item) {
   return 'loadstring(game:HttpGet("https://luau-pro.vercel.app/files/v1/' + item.id + '.lua"))()';
 }
 
+function mainLoadstringFor(loader) {
+  if (loader.mainLoadstring) return loader.mainLoadstring;
+  if (loader.mainId) {
+    return 'loadstring(game:HttpGet("https://luau-pro.vercel.app/files/v1/' + loader.mainId + '.lua"))()';
+  }
+  return 'loadstring(game:HttpGet("https://luau-pro.vercel.app/files/v1/' + loader.id + '.lua?stage=raw"))()';
+}
+
 async function readJson(response) {
   const data = await response.json().catch(() => ({}));
   if (!response.ok) {
@@ -596,6 +604,18 @@ function createCopyDeleteActions(output, onDelete) {
   return actions;
 }
 
+function createCopyAction(output) {
+  const actions = document.createElement("div");
+  actions.className = "card-actions";
+  const copyButton = document.createElement("button");
+  copyButton.className = "button copy-button";
+  copyButton.type = "button";
+  setButtonContent(copyButton, "copy", "Copy");
+  copyButton.addEventListener("click", () => copyLoadstring(output, copyButton));
+  actions.append(copyButton);
+  return actions;
+}
+
 function renderProjects() {
   if (!searchInput || !loaderList || !emptyState) return;
   const query = searchInput.value.trim().toLowerCase();
@@ -684,8 +704,8 @@ async function reprotectLoaderItem(project, loader) {
   if (reprotectingLoaderId) return;
   const confirmed = window.confirm(
     'Reprotect loader "' + loader.name + '"?\n\n' +
-    "If main.lua is only a loadstring, the runtime will use the real script, " +
-    "but Edit will still show the loadstring. The loader loadstring stays the same."
+    "main.lua will get a new raw loadstring. If main.lua is a loadstring, " +
+    "it stays a loadstring. The loader loadstring stays the same."
   );
   if (!confirmed) return;
   reprotectingLoaderId = loader.id;
@@ -704,8 +724,8 @@ async function reprotectLoaderItem(project, loader) {
     if (allLoaderPage && !allLoaderPage.hidden) renderAllLoaders();
     setStatus(
       data.sourceChanged
-        ? "Loader reprotected. Edit will still show the loadstring."
-        : "Loader reprotected."
+        ? "Loader reprotected. main.lua is back to the original code with a new raw loadstring."
+        : "Loader reprotected. main.lua got a new raw loadstring."
     );
   } catch (error) {
     setStatus(error.message);
@@ -765,6 +785,9 @@ function renderAllLoaders() {
     const meta = document.createElement("p");
     meta.className = "loader-meta";
     meta.textContent = supportLabel(loader);
+    const loaderLabel = document.createElement("p");
+    loaderLabel.className = "loader-meta";
+    loaderLabel.textContent = "Loader";
     const output = document.createElement("textarea");
     output.className = "loadstring";
     output.readOnly = true;
@@ -786,7 +809,26 @@ function renderAllLoaders() {
         setStatus(error.message);
       }
     });
-    item.append(cardHead, cardMenu, id, meta, output, actions);
+    const mainLabel = document.createElement("p");
+    mainLabel.className = "loader-meta";
+    mainLabel.textContent = "main.lua";
+    const mainOutput = document.createElement("textarea");
+    mainOutput.className = "loadstring";
+    mainOutput.readOnly = true;
+    mainOutput.value = mainLoadstringFor(loader);
+    const mainActions = createCopyAction(mainOutput);
+    item.append(
+      cardHead,
+      cardMenu,
+      id,
+      meta,
+      loaderLabel,
+      output,
+      actions,
+      mainLabel,
+      mainOutput,
+      mainActions
+    );
     allLoaderList.append(item);
   }
   refreshIcons();
@@ -886,9 +928,9 @@ async function openEditLoader(project, loader) {
     if (editingLoaderId !== loader.id) return;
     loaderMainSource.value = typeof data.source === "string" ? data.source : "";
     loaderMainSource.placeholder = "-- main.lua";
-    if (data.isLoadstring) {
+    if (data.hasEditSource || data.isLoadstring) {
       loaderDescription.textContent =
-        "Edit the name, game support, loadstring, and print setting. Runtime uses the reprotected script.";
+        "Edit the name, game support, original code, and print setting. main.lua runs from its raw loadstring after the loader exits.";
     }
     if (enablePrintToggle) enablePrintToggle.checked = data.enablePrint !== false;
     editingLoaderSourceLoaded = true;
