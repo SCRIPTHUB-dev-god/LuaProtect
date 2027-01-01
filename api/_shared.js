@@ -529,16 +529,23 @@ local function runMain()
         print("[luau-pro] ready lets run")
     end
 
+    -- Fetch raw main dipisah. Kalau link raw main sendiri 404,
+    -- errornya tetap kelihatan. Error 404 dari HttpGet di dalam
+    -- main script ditelan, karena scriptnya biasanya sudah sempat
+    -- jalan sebelum nested loadstring itu gagal.
+    local mainSource = game:HttpGet(MAIN_URL)
+    local mainFunction, loadError = loadstring(mainSource, "main.lua")
+    mainSource = nil
+    if not mainFunction then
+        error(loadError, 0)
+    end
+
     local mainDone = false
     local mainOk = true
     local mainResult = nil
-    local function runMainLoadstring()
-        return loadstring(game:HttpGet(MAIN_URL))()
-    end
-
     if task and task.spawn and task.wait then
         task.spawn(function()
-            mainOk, mainResult = pcall(runMainLoadstring)
+            mainOk, mainResult = pcall(mainFunction)
             mainDone = true
         end)
         local waited = 0
@@ -547,23 +554,16 @@ local function runMain()
             waited = waited + 0.05
         end
     else
-        mainOk, mainResult = pcall(runMainLoadstring)
+        mainOk, mainResult = pcall(mainFunction)
         mainDone = true
     end
 
-    if mainDone and not mainOk then
+    if mainDone and not mainOk
+        and not tostring(mainResult):find("404", 1, true) then
         error(mainResult, 0)
     end
     if enablePrint then
         print("[luau-pro] work, have fun")
-    end
-    if task and task.wait then
-        while not mainDone do
-            task.wait(0.05)
-        end
-    end
-    if not mainOk then
-        error(mainResult, 0)
     end
     return mainResult
 end
