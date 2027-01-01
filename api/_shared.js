@@ -24,6 +24,25 @@ export function loadstringFor(id) {
   return 'loadstring(game:HttpGet("' + SITE_URL + "/files/v1/" + id + '.lua"))()';
 }
 
+// main.lua punya link raw sendiri dari mainId. Link ini memang tidak
+// pakai protection, jadi isinya persis code yang disimpan di Edit.
+export function mainUrlFor(loader) {
+  const id = loader.mainId || loader.proId || loader.id;
+  if (!id) return null;
+  return (
+    SITE_URL +
+    "/files/v1/" +
+    id +
+    ".lua" +
+    (loader.mainId ? "" : "?stage=raw")
+  );
+}
+
+export function mainLoadstringFor(loader) {
+  const url = mainUrlFor(loader);
+  return url ? 'loadstring(game:HttpGet("' + url + '"))()' : null;
+}
+
 export function publicLoader(loader) {
   const id = loader.proId || loader.id;
   return {
@@ -37,6 +56,9 @@ export function publicLoader(loader) {
     keyRequired: false,
     url: SITE_URL + "/files/v1/" + id + ".lua",
     loadstring: loadstringFor(id),
+    mainId: loader.mainId || null,
+    mainUrl: mainUrlFor(loader),
+    mainLoadstring: mainLoadstringFor(loader),
   };
 }
 
@@ -365,8 +387,9 @@ export function watermarkSource(source, sessionId) {
   return body + "\n--" + mark + "\n";
 }
 
-// proA.lua cek identitas executor, ambil main.lua dari server,
-// terus run. Tidak ada token dan tidak ada kunci per menit.
+// proA.lua cek identitas executor dan Place ID, terus jadwalin
+// loadstring raw main.lua pakai task.defer. Jadi main.lua baru run
+// setelah loader selesai dan executor sudah keluar dari loader.
 export function proASource(loader) {
   const placeIds = Array.isArray(loader.placeIds) ? loader.placeIds : [];
   const supportedPlaces = placeIds
@@ -377,11 +400,13 @@ export function proASource(loader) {
     ? loader.fallbackType
     : "kick";
   const fallbackText = String(loader.fallbackText || "This game is not supported.");
+  const mainUrl = mainUrlFor(loader);
 
   return `-- proA.lua
 -- proId: ${loader.proId}
 local PRO_ID = "${loader.proId}"
-local MAIN_URL = "${SITE_URL}/api/main"
+local MAIN_ID = ${JSON.stringify(loader.mainId || "")}
+local MAIN_URL = ${JSON.stringify(mainUrl || "")}
 
 local function fail(message)
     error("[proA] " .. tostring(message), 0)
@@ -429,108 +454,7 @@ if (next(SUPPORTED_PLACE_IDS) ~= nil
     return
 end
 
-local function urlEncode(value)
-    return tostring(value):gsub("[^%w%-_%.~]", function(char)
-        return string.format("%%%02X", string.byte(char))
-    end)
-end
-
-local function fetchMain()
-    local body = '{"proId":"' .. PRO_ID
-        .. '","placeId":"' .. tostring(game.PlaceId)
-        .. '","executor":"' .. EXECUTOR.name
-        .. '","version":"' .. EXECUTOR.version
-        .. '","unc":' .. EXECUTOR.unc
-        .. ',"sunc":' .. EXECUTOR.sunc .. '}'
-    local response = nil
-    local requestFunction = (syn and syn.request) or http_request or request
-        or (fluxus and fluxus.request) or (http and http.request)
-
-    if requestFunction then
-        local ok, result = pcall(requestFunction, {
-            Url = MAIN_URL,
-            Method = "POST",
-            Headers = { ["Content-Type"] = "application/json" },
-            Body = body,
-        })
-        if ok and result then
-            local status = result.StatusCode or result.Status
-                or result.statusCode
-            local responseBody = result.Body or result.body
-            if type(responseBody) == "string" and responseBody ~= ""
-                and (status == nil or status == 200) then
-                response = responseBody
-            end
-        end
-    end
-
-    if type(response) ~= "string" or response == "" then
-        local url = MAIN_URL .. "?proId=" .. urlEncode(PRO_ID)
-            .. "&placeId=" .. urlEncode(game.PlaceId)
-            .. "&executor=" .. urlEncode(EXECUTOR.name)
-            .. "&version=" .. urlEncode(EXECUTOR.version)
-            .. "&unc=" .. urlEncode(EXECUTOR.unc)
-            .. "&sunc=" .. urlEncode(EXECUTOR.sunc)
-        local ok, result = pcall(function()
-            return game:HttpGet(url)
-        end)
-        if ok then
-            response = result
-        end
-    end
-
-    if type(response) ~= "string" or response == "" then
-        fail("could not fetch main.lua")
-    end
-    if response:sub(1, 4) == "ERR\\n" then
-        fail(response:match("^ERR\\n([^\\r\\n]+)") or "main was rejected")
-    end
-    return response
-end
-
-local plain = fetchMain()
 local enablePrint = ${loader.enablePrint === false ? "false" : "true"}
-    and plain:sub(1, 1000):find(
-        "--[[luau-pro-enable-print:false]]",
-        1,
-        true
-    ) == nil
-
-local mainFunction, loadError = loadstring(plain, "main.lua")
-plain = nil
-if type(collectgarbage) == "function" then
-    pcall(collectgarbage, "collect")
-end
-if not mainFunction then
-    fail(loadError)
-end
-
-if type(getfenv) == "function" then
-    pcall(function()
-        local mainEnv = getfenv(mainFunction)
-        if type(mainEnv) == "table" then
-            if type(mainEnv.loadstring) ~= "function" then
-                mainEnv.loadstring = loadstring
-            end
-            if mainEnv.game == nil then
-                mainEnv.game = game
-            end
-            if type(mainEnv.print) ~= "function" then
-                mainEnv.print = print
-            end
-            if type(mainEnv.warn) ~= "function" then
-                mainEnv.warn = warn
-            end
-            if mainEnv.task == nil then
-                mainEnv.task = task
-            end
-            if type(mainEnv.getgenv) ~= "function"
-                and type(getgenv) == "function" then
-                mainEnv.getgenv = getgenv
-            end
-        end
-    end)
-end
 
 local function loadLocalAssetFallback(selfOrAsset, asset)
     local value = asset
@@ -600,57 +524,59 @@ if not hookEnv["luau-pro-loadlocalasset-hook-v3"] then
     end
 end
 
-if enablePrint then
-    print("[luau-pro] ready lets run")
-end
-if task and task.wait then
-    task.wait(0.1)
-end
-
-local function mainErrorMessage(result)
-    local message = tostring(result)
-    if message:find("HTTP 404", 1, true) then
-        return message
-            .. "\\n[luau-pro] main.lua got HTTP 404. "
-            .. "If the loader content is a loadstring, click Reprotect "
-            .. "in the loader dropdown or edit main.lua."
+local function runMain()
+    if enablePrint then
+        print("[luau-pro] ready lets run")
     end
-    return result
-end
 
-local mainDone = false
-local mainOk = true
-local mainResult = nil
-if task and task.spawn and task.wait then
-    task.spawn(function()
-        mainOk, mainResult = pcall(mainFunction)
+    local mainDone = false
+    local mainOk = true
+    local mainResult = nil
+    local function runMainLoadstring()
+        return loadstring(game:HttpGet(MAIN_URL))()
+    end
+
+    if task and task.spawn and task.wait then
+        task.spawn(function()
+            mainOk, mainResult = pcall(runMainLoadstring)
+            mainDone = true
+        end)
+        local waited = 0
+        while not mainDone and waited < 2 do
+            task.wait(0.05)
+            waited = waited + 0.05
+        end
+    else
+        mainOk, mainResult = pcall(runMainLoadstring)
         mainDone = true
-    end)
-    local waited = 0
-    while not mainDone and waited < 2 do
-        task.wait(0.05)
-        waited = waited + 0.05
     end
-else
-    mainOk, mainResult = pcall(mainFunction)
-    mainDone = true
+
+    if mainDone and not mainOk then
+        error(mainResult, 0)
+    end
+    if enablePrint then
+        print("[luau-pro] work, have fun")
+    end
+    if task and task.wait then
+        while not mainDone do
+            task.wait(0.05)
+        end
+    end
+    if not mainOk then
+        error(mainResult, 0)
+    end
+    return mainResult
 end
 
-if mainDone and not mainOk then
-    error(mainErrorMessage(mainResult), 0)
+if task and task.defer then
+    task.defer(runMain)
+    return
 end
-if enablePrint then
-    print("[luau-pro] work, have fun")
+if task and task.delay then
+    task.delay(0, runMain)
+    return
 end
-if task and task.wait then
-    while not mainDone do
-        task.wait(0.05)
-    end
-end
-if not mainOk then
-    error(mainErrorMessage(mainResult), 0)
-end
-return mainResult
+return runMain()
 `;
 }
 
